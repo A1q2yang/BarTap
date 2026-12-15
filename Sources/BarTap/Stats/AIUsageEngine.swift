@@ -11,6 +11,7 @@ enum AISources {
         switch agent {
         case .claudeCode: return [home.appendingPathComponent(".claude/projects"), home.appendingPathComponent(".config/claude/projects")]
         case .codex: return [home.appendingPathComponent(".codex/sessions"), home.appendingPathComponent(".codex/archived_sessions")]
+        case .antigravity: return []
         case .geminiCLI: return [home.appendingPathComponent(".gemini/tmp")]
         case .openCode: return [home.appendingPathComponent(".local/share/opencode")]
         case .kiloCode: return [home.appendingPathComponent(".local/share/kilo")]
@@ -29,10 +30,25 @@ enum AISources {
     }
 
     static var claudeJSON: URL { home.appendingPathComponent(".claude.json") }
+    static var geminiOAuth: URL { home.appendingPathComponent(".gemini/oauth_creds.json") }
+    static var antigravityDir: URL { home.appendingPathComponent(".gemini/antigravity") }
+
+    static func antigravityCLI() -> URL? {
+        let candidates = [
+            home.appendingPathComponent(".local/bin/agy"),
+            home.appendingPathComponent(".antigravity/antigravity/bin/agy"),
+            URL(fileURLWithPath: "/opt/homebrew/bin/agy"),
+            URL(fileURLWithPath: "/usr/local/bin/agy"),
+            URL(fileURLWithPath: "/Applications/Antigravity.app/Contents/Resources/app/bin/agy"),
+        ]
+        return candidates.first { FileManager.default.isExecutableFile(atPath: $0.path) }
+    }
 
     /// Agents with a history on this Mac.
     static func detected() -> Set<AIAgent> {
         Set(AIAgent.allCases.filter { a in
+            if a == .antigravity { return antigravityCLI() != nil || FileManager.default.fileExists(atPath: antigravityDir.path) }
+            if a == .geminiCLI, FileManager.default.fileExists(atPath: geminiOAuth.path) { return true }
             if let db = database(a) { return FileManager.default.fileExists(atPath: db.path) }
             return roots(a).contains { FileManager.default.fileExists(atPath: $0.path) }
         })
@@ -84,6 +100,8 @@ final class AIUsageEngine {
     private var changed = Set<String>()
     private var databasesDirty = true
     private var claudeTimer: DispatchSourceTimer?
+    private var geminiTimer: DispatchSourceTimer?
+    private var antigravityTimer: DispatchSourceTimer?
     private var parsedSinceRelief = 0.0
     private var detectTimer: DispatchSourceTimer?
     private var claudeJSONStamp: Date?
@@ -123,6 +141,8 @@ final class AIUsageEngine {
             fullScan()
             startWatching()
             startClaudePlanChecks()
+            startGeminiPlanChecks()
+            startAntigravityPlanChecks()
             startDetecting()
         }
     }
@@ -134,6 +154,10 @@ final class AIUsageEngine {
             stopWatching()
             claudeTimer?.cancel()
             claudeTimer = nil
+            geminiTimer?.cancel()
+            geminiTimer = nil
+            antigravityTimer?.cancel()
+            antigravityTimer = nil
             detectTimer?.cancel()
             detectTimer = nil
             save()
@@ -245,7 +269,7 @@ final class AIUsageEngine {
         case .geminiCLI: prefilter = { Self.contains($0, "\"tokens\"") }
         case .qwenCode: prefilter = { Self.contains($0, "\"usageMetadata\"") }
         case .kimiCode: prefilter = { Self.contains($0, "\"usage.record\"") }
-        case .openCode, .kiloCode: return
+        case .antigravity, .openCode, .kiloCode: return
         }
         var codex = state.codex ?? CodexLogReader()
         state.offset = JSONLines.read(url, from: state.offset, prefilter: prefilter) { line in
@@ -267,7 +291,7 @@ final class AIUsageEngine {
                 if let e = QwenLog.entry(from: Data(line)), AIUsageBook.dayKey(e.date, calendar: self.calendar) >= oldest { self.addDeduplicated(e, path: path) }
             case .kimiCode:
                 if let e = KimiLog.entry(from: Data(line)), AIUsageBook.dayKey(e.date, calendar: self.calendar) >= oldest { self.book.add(e, calendar: self.calendar) }
-            case .openCode, .kiloCode:
+            case .antigravity, .openCode, .kiloCode:
                 break
             }
         }
@@ -375,6 +399,8 @@ final class AIUsageEngine {
             self.fullScan()   // reads the new agent's history, then publishes
             self.startWatching()
             if self.claudeTimer == nil { self.startClaudePlanChecks() }
+            if self.geminiTimer == nil { self.startGeminiPlanChecks() }
+            if self.antigravityTimer == nil { self.startAntigravityPlanChecks() }
         }
         t.resume()
         detectTimer = t
@@ -405,6 +431,93 @@ final class AIUsageEngine {
         if status == plans[.claudeCode] { return false }
         plans[.claudeCode] = status
         return true
+    }
+
+    // MARK: Gemini CLI's plan limits (read-only OAuth quota query when ~/.gemini/oauth_creds.json exists)
+
+    private func startGeminiPlanChecks() {
+        guard detected.contains(.geminiCLI),
+              FileManager.default.fileExists(atPath: AISources.geminiOAuth.path) else { return }
+        fetchGeminiPlan()
+        let t = DispatchSource.makeTimerSource(queue: queue)
+        t.schedule(deadline: .now() + 300, repeating: 300, leeway: .seconds(30))
+        t.setEventHandler { [weak self] in
+            guard let self, self.running else { return }
+            self.fetchGeminiPlan()
+        }
+        t.resume()
+        geminiTimer = t
+    }
+
+    private func fetchGeminiPlan() {
+        guard let data = try? Data(contentsOf: AISources.geminiOAuth),
+              let creds = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let token = creds["access_token"] as? String, !token.isEmpty else { return }
+        if let expMs = (creds["expiry_date"] as? NSNumber)?.doubleValue,
+           Date(timeIntervalSince1970: expMs / 1000) <= Date() { return }
+        guard let url = URL(string: "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota") else { return }
+        var req = URLRequest(url: url, timeoutInterval: 15)
+        req.httpMethod = "POST"
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = Data("{}".utf8)
+        let session = URLSession(configuration: .ephemeral)
+        session.dataTask(with: req) { [weak self] body, response, _ in
+            defer { session.finishTasksAndInvalidate() }
+            guard (response as? HTTPURLResponse)?.statusCode == 200,
+                  let body,
+                  let status = GeminiPlanQuota.status(fromQuotaResponse: body) else { return }
+            self?.queue.async { [weak self] in
+                guard let self, self.running, self.plans[.geminiCLI] != status else { return }
+                self.plans[.geminiCLI] = status
+                self.publish()
+            }
+        }.resume()
+    }
+
+    // MARK: Antigravity's plan limits (official `agy usage --json` CLI)
+
+    private func startAntigravityPlanChecks() {
+        guard detected.contains(.antigravity) else { return }
+        fetchAntigravityPlan()
+        let t = DispatchSource.makeTimerSource(queue: queue)
+        t.schedule(deadline: .now() + 180, repeating: 180, leeway: .seconds(20))
+        t.setEventHandler { [weak self] in
+            guard let self, self.running else { return }
+            self.fetchAntigravityPlan()
+        }
+        t.resume()
+        antigravityTimer = t
+    }
+
+    private func fetchAntigravityPlan() {
+        guard let cli = AISources.antigravityCLI() else { return }
+        let p = Process()
+        p.executableURL = cli
+        p.arguments = ["usage", "--json"]
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = FileHandle.nullDevice
+        var finished = false
+        let lock = NSLock()
+        p.terminationHandler = { [weak self] proc in
+            lock.lock(); let already = finished; finished = true; lock.unlock()
+            guard !already, proc.terminationStatus == 0 else { return }
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            guard let status = AntigravityPlanQuota.status(fromUsageJSON: data) else { return }
+            self?.queue.async { [weak self] in
+                guard let self, self.running, self.plans[.antigravity] != status else { return }
+                self.plans[.antigravity] = status
+                self.publish()
+            }
+        }
+        do {
+            try p.run()
+            queue.asyncAfter(deadline: .now() + 15) {
+                lock.lock(); let done = finished; finished = true; lock.unlock()
+                if !done, p.isRunning { p.terminate() }
+            }
+        } catch {}
     }
 
     /// Runs at start and once a day: old days, their fingerprints, and read positions of files

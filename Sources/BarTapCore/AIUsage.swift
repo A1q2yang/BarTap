@@ -5,12 +5,13 @@ import Foundation
 // is pure (no files, no network) and unit-tested; the app feeds it lines and rows.
 
 public enum AIAgent: String, CaseIterable, Codable {
-    case claudeCode, codex, geminiCLI, openCode, kiloCode, qwenCode, kimiCode
+    case claudeCode, codex, antigravity, geminiCLI, openCode, kiloCode, qwenCode, kimiCode
 
     public var displayName: String {
         switch self {
         case .claudeCode: return "Claude Code"
         case .codex: return "Codex"
+        case .antigravity: return "Antigravity"
         case .geminiCLI: return "Gemini CLI"
         case .openCode: return "OpenCode"
         case .kiloCode: return "Kilo Code"
@@ -25,6 +26,7 @@ public enum AIAgent: String, CaseIterable, Codable {
         switch self {
         case .claudeCode: return "Claude"
         case .codex: return "Codex"
+        case .antigravity: return "Antigravity"
         case .geminiCLI: return "Gemini"
         case .openCode: return "OpenCode"
         case .kiloCode: return "Kilo"
@@ -38,6 +40,7 @@ public enum AIAgent: String, CaseIterable, Codable {
         switch self {
         case .claudeCode: return "CC"
         case .codex: return "CX"
+        case .antigravity: return "AG"
         case .geminiCLI: return "GM"
         case .openCode: return "OC"
         case .kiloCode: return "KL"
@@ -1110,5 +1113,100 @@ public enum ClaudePlanCache {
         if let s = v as? String { return parseISODate(s) }
         if let n = (v as? NSNumber)?.doubleValue { return Date(timeIntervalSince1970: n > 1e12 ? n / 1000 : n) }
         return nil
+    }
+}
+
+// MARK: - Gemini CLI OAuth quota
+
+/// Parses Google Code Assist `retrieveUserQuota` responses into `AIPlanStatus` for Gemini CLI.
+public enum GeminiPlanQuota {
+    public static func status(fromQuotaResponse data: Data, now: Date = Date()) -> AIPlanStatus? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let buckets = root["buckets"] as? [[String: Any]] else { return nil }
+        var pro: (used: Double, reset: Date?)?
+        var flash: (used: Double, reset: Date?)?
+        var general: (used: Double, reset: Date?)?
+        for b in buckets {
+            guard let rawFrac = (b["remainingFraction"] as? NSNumber)?.doubleValue else { continue }
+            let used = min(100, max(0, (1.0 - rawFrac) * 100.0))
+            let reset = parseISODate(b["resetTime"] as? String)
+            let model = ((b["modelId"] as? String) ?? (b["displayName"] as? String) ?? "").lowercased()
+            if model.contains("pro") {
+                if pro == nil || used > pro!.used { pro = (used, reset) }
+            } else if model.contains("flash") {
+                if flash == nil || used > flash!.used { flash = (used, reset) }
+            } else {
+                if general == nil || used > general!.used { general = (used, reset) }
+            }
+        }
+        var windows: [AIPlanWindow] = []
+        if let p = pro { windows.append(AIPlanWindow(minutes: 1440, usedPercent: p.used, resetsAt: p.reset, scope: "Pro")) }
+        if let f = flash { windows.append(AIPlanWindow(minutes: 1440, usedPercent: f.used, resetsAt: f.reset, scope: "Flash")) }
+        if windows.isEmpty, let g = general {
+            windows.append(AIPlanWindow(minutes: 1440, usedPercent: g.used, resetsAt: g.reset))
+        }
+        guard !windows.isEmpty else { return nil }
+        return AIPlanStatus(agent: .geminiCLI, plan: nil, windows: windows, credits: nil, updated: now)
+    }
+}
+
+// MARK: - Antigravity CLI quota (`agy usage --json`)
+
+/// Parses official `agy usage --json` output into `AIPlanStatus` for Antigravity.
+public enum AntigravityPlanQuota {
+    public static func status(fromUsageJSON data: Data, now: Date = Date()) -> AIPlanStatus? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) else { return nil }
+        var buckets: [[String: Any]] = []
+        if let arr = root as? [[String: Any]] {
+            buckets = arr
+        } else if let dict = root as? [String: Any] {
+            for key in ["buckets", "quotas", "limits", "models"] {
+                if let arr = dict[key] as? [[String: Any]] { buckets.append(contentsOf: arr) }
+            }
+            if let groups = dict["groups"] as? [[String: Any]] {
+                for g in groups {
+                    if let arr = g["buckets"] as? [[String: Any]] { buckets.append(contentsOf: arr) }
+                }
+            }
+        }
+        guard !buckets.isEmpty else { return nil }
+        var windows: [AIPlanWindow] = []
+        for b in buckets {
+            let used: Double
+            if let u = (b["usedPercent"] as? NSNumber)?.doubleValue ?? (b["used_percent"] as? NSNumber)?.doubleValue {
+                used = min(100, max(0, u))
+            } else if let rem = (b["remainingFraction"] as? NSNumber)?.doubleValue ?? (b["remaining_fraction"] as? NSNumber)?.doubleValue {
+                used = min(100, max(0, (1.0 - rem) * 100.0))
+            } else if let remPct = (b["remainingPercent"] as? NSNumber)?.doubleValue ?? (b["remaining_percent"] as? NSNumber)?.doubleValue {
+                used = min(100, max(0, 100.0 - remPct))
+            } else {
+                continue
+            }
+            let id = ((b["bucketId"] as? String) ?? (b["id"] as? String) ?? (b["name"] as? String) ?? (b["displayName"] as? String) ?? "").lowercased()
+            let winStr = ((b["window"] as? String) ?? id).lowercased()
+            let minutes: Int
+            if let m = (b["windowMinutes"] as? NSNumber)?.intValue ?? (b["window_minutes"] as? NSNumber)?.intValue, m > 0 {
+                minutes = m
+            } else if winStr.contains("week") || winStr.contains("7d") {
+                minutes = 10_080
+            } else if winStr.contains("day") || winStr.contains("24h") {
+                minutes = 1_440
+            } else {
+                minutes = 300
+            }
+            var scope: String?
+            if id.contains("gemini") { scope = "Gemini" }
+            else if id.contains("3p") || id.contains("claude") || id.contains("gpt") { scope = "3P" }
+            let reset = parseISODate((b["resetTime"] as? String) ?? (b["resetsAt"] as? String) ?? (b["resets_at"] as? String))
+            if let idx = windows.firstIndex(where: { $0.minutes == minutes && $0.scope == scope }) {
+                if used > windows[idx].usedPercent {
+                    windows[idx] = AIPlanWindow(minutes: minutes, usedPercent: used, resetsAt: reset, scope: scope)
+                }
+            } else {
+                windows.append(AIPlanWindow(minutes: minutes, usedPercent: used, resetsAt: reset, scope: scope))
+            }
+        }
+        guard !windows.isEmpty else { return nil }
+        return AIPlanStatus(agent: .antigravity, plan: nil, windows: windows, credits: nil, updated: now)
     }
 }

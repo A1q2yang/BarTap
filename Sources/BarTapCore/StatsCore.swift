@@ -245,7 +245,10 @@ public enum StatsModule: String, CaseIterable {
         case .disk: return [.label, .graph, .bar, .pie, .ring, .percent, .usedFree, .used, .free, .readWrite]
         case .network: return [.label, .graph, .rates]
         case .sensors: return [.label, .temperature, .fan, .tempFan, .power]
-        case .battery: return [.label, .battery, .percent, .timeLeft, .batteryPower]
+        case .battery: return [.label, .battery, .percent, .timeLeft, .batteryPower,
+                               .powerIcon, .powerSystem, .powerIn, .powerBattery, .powerTwo,
+                               .powerCPU, .powerGPU, .powerMemory, .powerDisplay, .powerANE,
+                               .batteryVolts, .batteryAmps, .adapterRated, .cycleCount]
         case .power: return [.label, .powerIcon, .powerSystem, .powerIn, .powerBattery, .powerTwo, .powerCPU, .powerGPU, .powerMemory,
                              .powerDisplay, .powerANE, .batteryVolts, .batteryAmps, .adapterRated, .cycleCount]
         case .time: return [.clock]
@@ -265,11 +268,13 @@ public enum StatsModule: String, CaseIterable {
         case .disk: return [[.pie, .percent], [.readWrite], [.pie, .readWrite], [.usedFree], [.free], [.pie], [.percent], [.graph, .readWrite], [.label, .percent]]
         case .network: return [[.rates], [.graph], [.graph, .rates], [.label, .rates]]
         case .sensors: return [[.temperature], [.tempFan], [.temperature, .fan], [.power], [.label, .temperature]]
-        case .battery: return [[.battery, .percent], [.percent], [.timeLeft], [.battery], [.battery, .timeLeft], [.battery, .batteryPower], [.batteryPower]]
+        case .battery: return [[.battery, .percent], [.battery, .percent, .powerSystem], [.battery, .batteryPower], [.battery, .percent, .batteryPower],
+                               [.powerIcon, .powerSystem], [.powerTwo], [.percent], [.timeLeft], [.battery],
+                               [.battery, .timeLeft], [.batteryPower], [.powerSystem, .powerCPU, .powerGPU]]
         case .power: return [[.powerIcon, .powerSystem], [.powerTwo], [.powerIcon, .powerIn, .powerBattery], [.powerSystem, .powerCPU, .powerGPU],
                              [.powerCPU, .powerGPU, .powerMemory], [.powerIn], [.powerBattery], [.batteryVolts, .batteryAmps]]
         case .time: return [[.clock]]
-        case .ai: return [[.aiTokensCost], [.aiCost], [.label, .aiTokens], [.aiPlan, .aiPlanPercent], [.aiPlanTwo], [.label, .aiTokensCost],
+        case .ai: return [[.aiPlan, .aiPlanPercent], [.aiPlan], [.aiTokensCost], [.aiCost], [.label, .aiTokens], [.aiPlanTwo], [.label, .aiTokensCost],
                           [.aiCredits], [.aiPlanTwo, .aiCredits]]
         case .volume: return [[.speaker, .percent], [.speaker], [.percent], [.speaker, .levelMeter], [.levelMeter], [.label, .percent]]
         case .bluetooth: return [[.bluetoothIcon], [.bluetoothIcon, .lowestBattery], [.lowestBattery], [.airPods], [.bluetoothIcon, .airPods], [.label, .lowestBattery]]

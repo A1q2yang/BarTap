@@ -186,7 +186,7 @@ final class StatusBarController: NSObject {
         }
     }
 
-    func updateToggleIcon(expanded: Bool, badge: Icons.Badge?, tooltip: String) {
+    func updateToggleIcon(expanded: Bool, badge: Icons.Badge?, tooltip: String?) {
         guard let button = toggleItem?.button else { return }
         let image = Icons.toggle(style: settings.iconStyle, expanded: expanded, badge: badge)
         if button.image !== image { button.image = image }

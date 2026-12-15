@@ -6,12 +6,22 @@
 
 **整理菜单栏、实时系统监控、AI 编程用量，一个轻巧的 macOS 小工具，而且从不和你抢鼠标。**
 
-<a href="https://github.com/ChenFangfc/BarTap/releases/latest/download/BarTap.dmg"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-BarTap.dmg-2B2B2E?style=flat-square&logo=apple&logoColor=white" alt="下载 BarTap.dmg"></a>
-<img src="https://img.shields.io/badge/macOS-13%2B-555?style=flat-square" alt="macOS 13 及以上">
-<img src="https://img.shields.io/badge/Apple%20%E8%8A%AF%E7%89%87%20%2B%20Intel-%E9%80%9A%E7%94%A8-555?style=flat-square" alt="通用二进制">
+<a href="https://github.com/A1q2yang/BarTap/releases/latest/download/BarTap.dmg"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-BarTap.dmg-2B2B2E?style=flat-square&logo=apple&logoColor=white" alt="下载 BarTap.dmg"></a>
+<img src="https://img.shields.io/badge/macOS-13%2B%20%28%E9%80%82%E9%85%8D%20macOS%2027%29-555?style=flat-square" alt="macOS 13 及以上（适配 macOS 27）">
+<img src="https://img.shields.io/badge/Apple%20%E8%8A%AF%E7%89%87-arm64-555?style=flat-square" alt="Apple Silicon">
 <a href="README.md"><img src="https://img.shields.io/badge/README-English-d9d9d9?style=flat-square" alt="English README"></a>
 
-**[下载](https://github.com/ChenFangfc/BarTap/releases/latest/download/BarTap.dmg)** · [功能](#功能) · [安装](#安装) · [为什么不会抽动](#为什么不会抽动) · [从源码构建](#从源码构建)
+**[下载](https://github.com/A1q2yang/BarTap/releases/latest/download/BarTap.dmg)** · [Releases](https://github.com/A1q2yang/BarTap/releases) · [功能](#功能) · [安装](#安装) · [从源码构建](#从源码构建)
+
+</div>
+
+> [!NOTE]
+> **二次开发说明**：本仓库基于 **[ChenFangfc/BarTap](https://github.com/ChenFangfc/BarTap)**（`v1.6.1`）进行二次开发，主要面向 **macOS 27** 做了深度适配与功能增强：
+> - **macOS 27 兼容模式**：在 macOS 27+ 下跳过会触发系统原生 `<<` 溢出的 `10,000 pt` 占位分隔符与失效的 `layer=25` Watchdog 检测，移除 `<<` 折叠弹窗内悬停残留的 `"BarTap"` 文字框。
+> - **AI 额度多圆环监控（品牌图标内嵌圆环）**：去掉 `CC / CX / GM` 字母标签，改为在 `17 pt` 紧凑圆环中心绘制矢量品牌图标，按实际百分比动态排版并收紧间距；在原有 **Claude Code**、**Codex** 基础上新增 **Antigravity**（调用官方 `agy usage --json`）与 **Gemini CLI**（只读 OAuth 额度查询）。
+> - **「电池 + 用电」统一整合**：将「用电」的全部状态栏显示项、实时功率流向动图、历史曲线、12 项电池与适配器磁贴及按应用能耗完整整合进「电池」模块，同时保留原电池面板的电源接入流向与蓝牙外设电量，精简冗余说明小字。
+
+<div align="center">
 
 <br>
 

@@ -308,9 +308,9 @@ final class PowerFlowDiagramView: NSView {
         }
     }
 
-    /// Under the diagram: what the pointer is on, or a hint.
+    /// Under the diagram: what the pointer is on (no idle helper text).
     private func drawCaption(_ r: PowerReading) {
-        var text = L("Point at a flow or a part for its share.")
+        var text = ""
         var strong = false
         switch hover {
         case .band(let i) where i < geo.bands.count:
@@ -327,10 +327,10 @@ final class PowerFlowDiagramView: NSView {
             } else {
                 share = ""
             }
-            text = PowerNames.node(n, hasBattery: hasBattery) + " " + value(n, r) + share + (PowerNames.about(n).map { " · " + $0 } ?? "")
+            text = PowerNames.node(n, hasBattery: hasBattery) + " " + value(n, r) + share
             strong = true
         default:
-            break
+            return
         }
         let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10.5),
                                                     .foregroundColor: strong ? NSColor.secondaryLabelColor : NSColor.tertiaryLabelColor]
@@ -821,24 +821,34 @@ final class PowerPanel: StatsPanel {
     override class var width: CGFloat { 392 }
     private var big: NSTextField!
     private let status = NSTextField(labelWithString: "")
+    private let flow = PowerFlowView()
     private let diagram = PowerFlowDiagramView()
     private let history = PowerHistoryView()
     private let tiles = PowerTilesView()
     private let adapterLine = NSTextField(labelWithString: "")
     private let batteryLine = NSTextField(labelWithString: "")
     private let apps = PowerAppsView()
+    private var devices: [(NSTextField, NSTextField)] = []
     private let hasBattery: Bool
+    private let includeDevices: Bool
 
     /// - Parameters:
     ///   - hasBattery: a laptop (battery and adapter figures), checked when the details open.
     ///   - interval: seconds between readings, for the graph's time labels.
-    init(hasBattery: Bool = true, interval: Double = 1) {
+    ///   - title: header title ("Battery" when merged, "Power" for standalone/promo).
+    ///   - includeDevices: include Bluetooth peripheral battery rows (non-duplicate from BatteryPanel).
+    init(hasBattery: Bool = true, interval: Double = 1, title: String = L("Power"), includeDevices: Bool = false) {
         self.hasBattery = hasBattery
+        self.includeDevices = includeDevices
         super.init()
-        big = header(L("Power"))
+        big = header(title)
         status.font = .systemFont(ofSize: 11)
         status.textColor = .secondaryLabelColor
         stack.addArrangedSubview(status)
+        if includeDevices && hasBattery {
+            flow.hasBattery = hasBattery
+            add(flow, height: 60)
+        }
         add(diagram, height: 184)
         history.interval = interval
         history.hasBattery = hasBattery
@@ -857,11 +867,12 @@ final class PowerPanel: StatsPanel {
         }
         section(L("Apps"))
         add(apps, height: PowerAppsView.headerHeight + PowerAppsView.rowHeight * CGFloat(PowerAppsView.rows))
-        let note = NSTextField(wrappingLabelWithString: L("Processor energy by app; graphics and display power aren't split by app. Used: since each app started."))
-        note.font = .systemFont(ofSize: 10)
-        note.textColor = .tertiaryLabelColor
-        note.preferredMaxLayoutWidth = Self.width - 28
-        stack.addArrangedSubview(note)
+        // Explanatory note omitted to keep the unified battery/power panel compact:
+        // L("Processor energy by app; graphics and display power aren't split by app. Used: since each app started.")
+        if includeDevices {
+            section(L("Devices"))
+            devices = dynamicRows(3, prefix: "d")
+        }
         finishLayout()
     }
 
@@ -903,14 +914,40 @@ final class PowerPanel: StatsPanel {
 
     override func update(_ s: StatsSnapshot, _ o: StatsRenderer.Options) {
         let r = s.powerReading
-        big.stringValue = PowerMath.watts(r?.system)
+        if includeDevices, let b = s.battery {
+            big.stringValue = "\(b.percent)% · \(PowerMath.watts(r?.system))"
+        } else {
+            big.stringValue = PowerMath.watts(r?.system)
+        }
         status.stringValue = Self.statusText(r, s.battery)
+        if includeDevices && hasBattery {
+            flow.batteryPercent = s.battery?.percent
+            flow.charging = s.battery?.charging ?? (r?.charging ?? false)
+            if let f = s.power {
+                flow.flow = f
+            } else if let r {
+                flow.flow = PowerFlow(adapter: r.onAC ? r.adapter : nil, system: r.system, battery: r.battery, display: r.components[.display], source: .smc)
+            }
+        }
         diagram.reading = r
         if let h = s.powerHistory { history.history = h }
         if hasBattery { updateFigures(r, s.powerDetails, fahrenheit: o.fahrenheit) }
         if let list = s.powerApps {
             apps.measuring = s.energyMeasuring
             apps.apps = list
+        }
+        if includeDevices {
+            let list = !s.devices.isEmpty ? s.devices
+                : (s.bluetooth?.connected ?? []).compactMap { d in d.lowestBattery.map { DeviceBattery(name: d.name, percent: $0) } }
+            for (i, row) in devices.enumerated() {
+                if i < list.count {
+                    row.0.stringValue = list[i].name
+                    row.1.stringValue = "\(list[i].percent)%"
+                } else {
+                    row.0.stringValue = i == 0 ? L("No Bluetooth devices report a battery") : ""
+                    row.1.stringValue = ""
+                }
+            }
         }
     }
 

@@ -208,19 +208,51 @@ enum StatsRenderer {
 
     private static var planLabelWidth: CGFloat { max(textWidth("5h", lineFont), textWidth("7d", lineFont)) }
     private static var creditsBox: CGFloat { max(textWidth("$88.88", valueFont), textWidth("$88.8K", valueFont)) }
-    private static var tagWidth: CGFloat { ["CC", "CX", "GM", "OC"].map { textWidth($0, tagFont) }.max() ?? 14 }
     private static let tagFont = NSFont.systemFont(ofSize: 8.5, weight: .heavy)
+    private static let aiRingSize: CGFloat = 17
+    private static let aiIconSize: CGFloat = 12
+    private static let aiCompactFont = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
+    private static var aiCompactPercentBox: CGFloat { textWidth("100%", aiCompactFont) }
+    private static let aiElementGap: CGFloat = 2
+    private static let aiAgentGap: CGFloat = 6
+
+    private static func aiPercentText(for tag: String, in s: StatsSnapshot?, _ o: Options) -> String? {
+        guard let figure = s?.ai?.perAgent.first(where: { $0.agent.tag == tag })?.figure,
+              let w = figure.windows.first else { return nil }
+        return "\(Int(w.percent(left: o.aiPlanLeft).rounded()))%"
+    }
+
+    private static func aiSegmentWidth(for tag: String, _ elements: [StatsElement], _ o: Options, _ s: StatsSnapshot?) -> CGFloat {
+        if elements.contains(.aiPlan) {
+            var parts: [CGFloat] = []
+            for e in elements {
+                switch e {
+                case .aiPlan:
+                    parts.append(aiRingSize)
+                case .aiPlanPercent:
+                    if let txt = aiPercentText(for: tag, in: s, o) {
+                        parts.append(textWidth(txt, aiCompactFont))
+                    } else if s == nil {
+                        parts.append(textWidth("88%", aiCompactFont))
+                    }
+                default:
+                    parts.append(elementWidth(e, .ai, o))
+                }
+            }
+            return parts.reduce(0, +) + aiElementGap * CGFloat(max(parts.count - 1, 0))
+        }
+        return aiIconSize + 2 + elementsWidth(.ai, elements, o)
+    }
 
     private static func elementsWidth(_ m: StatsModule, _ elements: [StatsElement], _ o: Options) -> CGFloat {
         elements.reduce(0) { $0 + elementWidth($1, m, o) } + gap(m) * CGFloat(max(elements.count - 1, 0))
     }
 
-    static func width(_ m: StatsModule, _ elements: [StatsElement], _ o: Options) -> CGFloat {
+    static func width(_ m: StatsModule, _ elements: [StatsElement], _ o: Options, _ s: StatsSnapshot? = nil) -> CGFloat {
         guard !elements.isEmpty else { return 2 * inset }
         if m == .ai, !o.aiTags.isEmpty {
-            // One segment per agent: its tag, then the chosen elements.
-            let segment = tagWidth + 3 + elementsWidth(m, elements, o)
-            return 2 * inset + segment * CGFloat(o.aiTags.count) + (gap + 2) * CGFloat(o.aiTags.count - 1)
+            let total = o.aiTags.reduce(CGFloat(0)) { $0 + aiSegmentWidth(for: $1, elements, o, s) }
+            return 2 * inset + total + aiAgentGap * CGFloat(o.aiTags.count - 1)
         }
         return 2 * inset + elementsWidth(m, elements, o)
     }
@@ -230,7 +262,7 @@ enum StatsRenderer {
     /// Pre-rendered 2x bitmap (cheaper for AppKit to ship to the menu bar host than a lazily
     /// drawn image).
     static func image(_ m: StatsModule, _ elements: [StatsElement], _ s: StatsSnapshot?, _ o: Options, now: Date = Date()) -> NSImage {
-        bitmap(width: width(m, elements, o)) { rect in draw(m, elements, s, o, rect, now) }
+        bitmap(width: width(m, elements, o, s)) { rect in draw(m, elements, s, o, rect, now) }
     }
 
     static func bitmap(width w: CGFloat, scale: CGFloat = 2, _ draw: (NSRect) -> Void) -> NSImage {
@@ -261,16 +293,38 @@ enum StatsRenderer {
     private static func draw(_ m: StatsModule, _ elements: [StatsElement], _ s: StatsSnapshot?, _ o: Options, _ r: NSRect, _ now: Date) {
         var x = r.minX + inset
         if m == .ai, !o.aiTags.isEmpty {
+            let inlineRing = elements.contains(.aiPlan)
             for (i, tag) in o.aiTags.enumerated() {
-                single(tag, box: NSRect(x: x, y: r.minY, width: tagWidth, height: r.height), font: tagFont, align: .left)
-                x += tagWidth + 3
                 let figure = s?.ai?.perAgent.first { $0.agent.tag == tag }?.figure
-                for e in elements {
-                    let w = elementWidth(e, m, o)
-                    drawAI(e, figure, o, NSRect(x: x, y: r.minY, width: w, height: r.height))
-                    x += w + gap
+                if !inlineRing {
+                    drawAgentGlyph(tag, center: NSPoint(x: x + aiIconSize / 2, y: r.midY), size: aiIconSize)
+                    x += aiIconSize + 2
                 }
-                if i < o.aiTags.count - 1 { x += 2 }
+                var drewAny = false
+                for e in elements {
+                    if inlineRing, e == .aiPlan {
+                        if drewAny { x += aiElementGap }
+                        let frac = (figure?.windows.first?.percent(left: o.aiPlanLeft) ?? 0) / 100
+                        agentRing(frac, tag: tag, center: NSPoint(x: x + aiRingSize / 2, y: r.midY))
+                        x += aiRingSize
+                        drewAny = true
+                    } else if inlineRing, e == .aiPlanPercent {
+                        if let txt = aiPercentText(for: tag, in: s, o) {
+                            if drewAny { x += aiElementGap }
+                            let w = textWidth(txt, aiCompactFont)
+                            single(txt, box: NSRect(x: x, y: r.minY, width: w, height: r.height), font: aiCompactFont, align: .left)
+                            x += w
+                            drewAny = true
+                        }
+                    } else {
+                        if drewAny { x += inlineRing ? aiElementGap : gap }
+                        let w = elementWidth(e, m, o)
+                        drawAI(e, figure, o, NSRect(x: x, y: r.minY, width: w, height: r.height))
+                        x += w
+                        drewAny = true
+                    }
+                }
+                if i < o.aiTags.count - 1 { x += aiAgentGap }
             }
             return
         }
@@ -631,6 +685,94 @@ enum StatsRenderer {
         arc.lineCapStyle = .butt
         NSColor.black.setStroke()
         arc.stroke()
+    }
+
+    /// Compact quota ring with the AI agent's monochrome brand icon centered inside.
+    private static func agentRing(_ fraction: Double, tag: String, center c: NSPoint) {
+        let lineWidth: CGFloat = 1.9
+        let radius = (aiRingSize - lineWidth) / 2
+        let track = NSBezierPath()
+        track.appendArc(withCenter: c, radius: radius, startAngle: 0, endAngle: 360)
+        track.lineWidth = lineWidth
+        NSColor.black.withAlphaComponent(0.24).setStroke()
+        track.stroke()
+        let f = min(max(fraction, 0), 1)
+        if f > 0.005 {
+            let arc = NSBezierPath()
+            arc.appendArc(withCenter: c, radius: radius, startAngle: 90, endAngle: 90 - 360 * CGFloat(min(f, 0.999)), clockwise: true)
+            arc.lineWidth = lineWidth
+            arc.lineCapStyle = .round
+            NSColor.black.setStroke()
+            arc.stroke()
+        }
+        drawAgentGlyph(tag, center: c, size: 8.4)
+    }
+
+    /// Crisp vector brand icon for each AI agent (rendered in monochrome template black).
+    private static func drawAgentGlyph(_ tag: String, center c: NSPoint, size: CGFloat) {
+        let r = size / 2
+        NSColor.black.set()
+        switch tag {
+        case "CC":
+            // Claude starburst (8 radiating rounded spokes)
+            let p = NSBezierPath()
+            for i in 0..<8 {
+                let angle = CGFloat(i) * (.pi / 4) + (.pi / 16)
+                let outer = (i % 2 == 0) ? r : r * 0.86
+                p.move(to: NSPoint(x: c.x + cos(angle) * (r * 0.16), y: c.y + sin(angle) * (r * 0.16)))
+                p.line(to: NSPoint(x: c.x + cos(angle) * outer, y: c.y + sin(angle) * outer))
+            }
+            p.lineWidth = max(1.15, size * 0.15)
+            p.lineCapStyle = .round
+            p.stroke()
+            NSBezierPath(ovalIn: NSRect(x: c.x - r * 0.22, y: c.y - r * 0.22, width: r * 0.44, height: r * 0.44)).fill()
+        case "CX":
+            // Codex / OpenAI 6-petal rosette knot
+            let petalR = r * 0.42
+            let orbit = r * 0.48
+            for i in 0..<6 {
+                let angle = CGFloat(i) * (.pi / 3)
+                let pc = NSPoint(x: c.x + cos(angle) * orbit, y: c.y + sin(angle) * orbit)
+                let ring = NSBezierPath(ovalIn: NSRect(x: pc.x - petalR, y: pc.y - petalR, width: petalR * 2, height: petalR * 2))
+                ring.lineWidth = max(0.95, size * 0.12)
+                ring.stroke()
+            }
+        case "AG":
+            // Antigravity geometric upward chevron-A mark
+            let p = NSBezierPath()
+            p.move(to: NSPoint(x: c.x - r * 0.72, y: c.y - r * 0.68))
+            p.line(to: NSPoint(x: c.x, y: c.y + r * 0.82))
+            p.line(to: NSPoint(x: c.x + r * 0.72, y: c.y - r * 0.68))
+            p.lineWidth = max(1.3, size * 0.16)
+            p.lineCapStyle = .round
+            p.lineJoinStyle = .round
+            p.stroke()
+            NSBezierPath(ovalIn: NSRect(x: c.x - r * 0.22, y: c.y - r * 0.42, width: r * 0.44, height: r * 0.44)).fill()
+        case "GM":
+            // Gemini 4-point concave star
+            let p = NSBezierPath()
+            let inner = r * 0.24
+            p.move(to: NSPoint(x: c.x, y: c.y + r))
+            p.curve(to: NSPoint(x: c.x + r, y: c.y),
+                    controlPoint1: NSPoint(x: c.x + inner, y: c.y + inner),
+                    controlPoint2: NSPoint(x: c.x + inner, y: c.y + inner))
+            p.curve(to: NSPoint(x: c.x, y: c.y - r),
+                    controlPoint1: NSPoint(x: c.x + inner, y: c.y - inner),
+                    controlPoint2: NSPoint(x: c.x + inner, y: c.y - inner))
+            p.curve(to: NSPoint(x: c.x - r, y: c.y),
+                    controlPoint1: NSPoint(x: c.x - inner, y: c.y - inner),
+                    controlPoint2: NSPoint(x: c.x - inner, y: c.y - inner))
+            p.curve(to: NSPoint(x: c.x, y: c.y + r),
+                    controlPoint1: NSPoint(x: c.x - inner, y: c.y + inner),
+                    controlPoint2: NSPoint(x: c.x - inner, y: c.y + inner))
+            p.close()
+            p.fill()
+        default:
+            // Clean single-letter monogram fallback for other agents
+            let letter = String(tag.prefix(1))
+            let f = NSFont.systemFont(ofSize: max(7, size * 0.85), weight: .bold)
+            single(letter, box: NSRect(x: c.x - r, y: c.y - r, width: size, height: size), font: f, align: .center)
+        }
     }
 
     /// Bold arrow at a fixed spot: up on the top line, down on the bottom line.

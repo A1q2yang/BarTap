@@ -198,7 +198,7 @@ final class StatsEngine {
     func setPowerNeeds(_ n: PowerNeeds) {
         queue.async {
             self.powerNeeds = n
-            if !n.parts && !self.detail.contains(.power) { self.energyModel.reset() }
+            if !n.parts && !self.detail.contains(.power) && !self.detail.contains(.battery) { self.energyModel.reset() }
         }
     }
 
@@ -206,7 +206,9 @@ final class StatsEngine {
     func setDormant(_ modules: Set<StatsModule>) {
         queue.async {
             self.dormant = modules
-            if modules.contains(.power) && !self.detail.contains(.power) {
+            let powerActive = (!modules.contains(.power) || self.detail.contains(.power))
+                || (!modules.contains(.battery) || self.detail.contains(.battery))
+            if !powerActive {
                 // Hidden: the next reading starts over instead of averaging across the gap.
                 self.energyModel.reset()
                 self.powerLast = nil
@@ -236,7 +238,7 @@ final class StatsEngine {
             if on { self.detail.insert(module) } else { self.detail.remove(module) }
             if !self.detail.contains(.cpu) && !self.detail.contains(.memory) && !self.detail.contains(.disk) { self.processes.reset() }
             if !self.detail.contains(.battery) && !self.detail.contains(.power) { self.energy.reset() }
-            if !self.detail.contains(.power) && !self.powerNeeds.parts { self.energyModel.reset() }
+            if !self.detail.contains(.power) && !self.detail.contains(.battery) && !self.powerNeeds.parts { self.energyModel.reset() }
             self.reschedule(primeNow: on)
         }
     }
@@ -396,12 +398,9 @@ final class StatsEngine {
                 if let w = s.power?.battery { barWatts = PowerFlowMath.smoothed(previous: barWatts, current: w) }
                 s.barWatts = barWatts
             }
-            if detail.contains(.battery) {
-                s.energy = energy.sample()
-                s.energyMeasuring = energy.measuring
-            }
         }
-        if active.contains(.power), !dormant.contains(.power) || detail.contains(.power) {
+        if (active.contains(.power) && (!dormant.contains(.power) || detail.contains(.power)))
+            || (active.contains(.battery) && (!dormant.contains(.battery) || detail.contains(.battery))) {
             samplePower(into: &s, now: now)
         }
         if active.contains(.trio) {
@@ -425,7 +424,7 @@ final class StatsEngine {
     }
 
     private func samplePower(into s: inout StatsSnapshot, now: TimeInterval) {
-        let open = detail.contains(.power)
+        let open = detail.contains(.power) || detail.contains(.battery)
         let battery = s.battery ?? BatteryReader.quick()
         if s.battery == nil { s.battery = battery }
         if smc == nil { smc = SMC() }

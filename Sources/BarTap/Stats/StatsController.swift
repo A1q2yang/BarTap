@@ -167,6 +167,19 @@ final class StatsController: NSObject, NSMenuDelegate {
     private var anchorRetries = 0
 
     func apply() {
+        // Migrate legacy standalone Power module into unified Battery module.
+        if settings.statsModules.contains(.power) {
+            var migrated = settings.statsModules
+            let powerElems = settings.statsElements(.power)
+            if !migrated.contains(.battery) {
+                if let idx = migrated.firstIndex(of: .power) { migrated[idx] = .battery }
+                settings.setStatsElements(.battery, powerElems)
+            } else {
+                migrated.removeAll { $0 == .power }
+            }
+            settings.statsModules = migrated
+            return
+        }
         let wanted = settings.statsModules
         // New items are placed relative to the toggle. Right after launch the toggle may not be
         // laid out yet; wait for it (briefly) rather than dropping items into the Hidden section.
@@ -223,7 +236,8 @@ final class StatsController: NSObject, NSMenuDelegate {
         needed.remove(.volume)      // event-driven (AudioMonitor)
         needed.remove(.bluetooth)   // its own schedule (BluetoothMonitor)
         engine.setPowerInBar(wanted.contains(.battery) && settings.statsElements(.battery).contains(.batteryPower))
-        let power = wanted.contains(.power) ? settings.statsElements(.power) : []
+        let power = (wanted.contains(.power) ? settings.statsElements(.power) : [])
+            + (wanted.contains(.battery) ? settings.statsElements(.battery) : [])
         engine.setPowerNeeds(StatsEngine.PowerNeeds(parts: power.contains { [.powerCPU, .powerGPU, .powerMemory, .powerANE].contains($0) },
                                                     display: power.contains(.powerDisplay),
                                                     details: power.contains { [.adapterRated, .cycleCount].contains($0) }))
@@ -358,7 +372,7 @@ final class StatsController: NSObject, NSMenuDelegate {
         let optionKey = "\(o.fahrenheit)|\(o.bits)"
         for (m, item) in items where !dormant.contains(m) {
             let elements = settings.statsElements(m)
-            let width = StatsRenderer.width(m, elements, o)
+            let width = StatsRenderer.width(m, elements, o, bar)
             if abs(item.length - width) > 0.5 { item.length = width }
             let sig = StatsRenderer.signature(m, elements, bar, o, now: now) + optionKey
             guard drawn[m.rawValue] != sig else { skippedUpdates += 1; continue }
@@ -371,7 +385,7 @@ final class StatsController: NSObject, NSMenuDelegate {
         if let item = combinedItem {
             let parts = settings.statsModules.map { (m: $0, elements: settings.statsElements($0)) }
             let gap: CGFloat = 6
-            let width = max(parts.reduce(0) { $0 + StatsRenderer.width($1.m, $1.elements, o) } + gap * CGFloat(max(parts.count - 1, 0)), 10)
+            let width = max(parts.reduce(0) { $0 + StatsRenderer.width($1.m, $1.elements, o, bar) } + gap * CGFloat(max(parts.count - 1, 0)), 10)
             if abs(item.length - width) > 0.5 { item.length = width }
             let sig = parts.map { StatsRenderer.signature($0.m, $0.elements, bar, o, now: now) }.joined(separator: "#") + optionKey
             guard drawn["combined"] != sig else { skippedUpdates += 1; return }
@@ -380,7 +394,7 @@ final class StatsController: NSObject, NSMenuDelegate {
             item.button?.image = StatsRenderer.bitmap(width: width) { _ in
                 var x: CGFloat = 0
                 for p in parts {
-                    let w = StatsRenderer.width(p.m, p.elements, o)
+                    let w = StatsRenderer.width(p.m, p.elements, o, snapshot)
                     NSGraphicsContext.saveGraphicsState()
                     let shift = NSAffineTransform()
                     shift.translateX(by: x, yBy: 0)
@@ -732,7 +746,7 @@ final class StatsController: NSObject, NSMenuDelegate {
         case .disk: return DiskPanel()
         case .network: return NetworkPanel()
         case .sensors: return SensorsPanel()
-        case .battery: return BatteryPanel()
+        case .battery: return PowerPanel(hasBattery: BatteryReader.quick() != nil, interval: settings.statsInterval, title: L("Battery"), includeDevices: true)
         case .power: return PowerPanel(hasBattery: BatteryReader.quick() != nil, interval: settings.statsInterval)
         case .time: return TimePanel(worldClocks: settings.worldClocks)
         case .ai: return AIPanel(settings: settings, prices: aiPrices, agents: aiAgentsShown())

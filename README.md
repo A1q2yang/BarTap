@@ -6,12 +6,22 @@
 
 **A tidy menu bar, live system stats and your AI coding usage, in one small macOS app that never fights you for the mouse.**
 
-<a href="https://github.com/ChenFangfc/BarTap/releases/latest/download/BarTap.dmg"><img src="https://img.shields.io/badge/download-BarTap.dmg-2B2B2E?style=flat-square&logo=apple&logoColor=white" alt="Download BarTap.dmg"></a>
-<img src="https://img.shields.io/badge/macOS-13%2B-555?style=flat-square" alt="macOS 13 or later">
-<img src="https://img.shields.io/badge/Apple%20silicon%20%2B%20Intel-universal-555?style=flat-square" alt="Universal binary">
+<a href="https://github.com/A1q2yang/BarTap/releases/latest/download/BarTap.dmg"><img src="https://img.shields.io/badge/download-BarTap.dmg-2B2B2E?style=flat-square&logo=apple&logoColor=white" alt="Download BarTap.dmg"></a>
+<img src="https://img.shields.io/badge/macOS-13%2B%20%28macOS%2027%20ready%29-555?style=flat-square" alt="macOS 13 or later including macOS 27">
+<img src="https://img.shields.io/badge/Apple%20silicon-arm64-555?style=flat-square" alt="Apple Silicon">
 <a href="README.zh-CN.md"><img src="https://img.shields.io/badge/README-%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-d9d9d9?style=flat-square" alt="简体中文 README"></a>
 
-**[Download](https://github.com/ChenFangfc/BarTap/releases/latest/download/BarTap.dmg)** · [Features](#features) · [Install](#install) · [Why it can't twitch](#why-it-cant-twitch) · [Build](#build-from-source)
+**[Download](https://github.com/A1q2yang/BarTap/releases/latest/download/BarTap.dmg)** · [Releases](https://github.com/A1q2yang/BarTap/releases) · [Features](#features) · [Install](#install) · [Build](#build-from-source)
+
+</div>
+
+> [!NOTE]
+> **Fork Notice**: This repository is a customized fork based on **[ChenFangfc/BarTap](https://github.com/ChenFangfc/BarTap)** (`v1.6.1`), with enhancements for macOS 27, multi-agent AI quota rings, and unified Battery + Power monitoring:
+> - **macOS 27 Compatibility**: Avoids creating `10,000 pt` placeholder dividers that trigger macOS 27's native `<<` overflow chevron, skips obsolete `layer=25` watchdogs, and removes stray status-bar tooltips inside `<<`.
+> - **Compact AI Quota Rings (Brand Icons inside Rings)**: Replaces `CC`/`CX`/`GM` text tags with crisp monochrome vector brand glyphs centered inside compact `17 pt` progress rings with dynamic tight spacing; adds official **Antigravity** (`agy usage --json`) and **Gemini CLI** (read-only OAuth quota) support alongside **Claude Code** and **Codex**.
+> - **Unified Battery & Power Module**: Merges all Power menu bar elements, animated power-flow diagram, history graph, 12 battery/adapter tiles, and per-app energy usage directly into the Battery module while keeping Bluetooth peripheral batteries and removing redundant helper footnotes.
+
+<div align="center">
 
 <br>
 

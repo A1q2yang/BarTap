@@ -190,7 +190,7 @@ func runPowerTests() {
         expect(m.presets.allSatisfy { m.sanitized($0) == $0 }, "every preset is valid")
         expect(m.presets[0] == [.powerIcon, .powerSystem])
         expect(m.elements.contains(.powerCPU) && m.elements.contains(.cycleCount) && !m.elements.contains(.batteryPower))
-        expect(StatsModule.battery.sanitized([.powerSystem]) == nil, "power elements belong to the Power item")
+        expect(StatsModule.battery.sanitized([.powerSystem]) == [.powerSystem], "power elements are merged into Battery")
         let (d, discard) = scratchDefaults()
         defer { discard() }
         let s = Settings(defaults: d)

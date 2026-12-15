@@ -987,6 +987,26 @@ test("ai: Gemini, Qwen and Kimi logs") {
     expect(abs(k.date.timeIntervalSince1970 - 1780319377.014) < 0.001)
 }
 
+test("ai: Gemini plan quota") {
+    let payload = Data(#"{"buckets":[{"modelId":"gemini-2.5-pro","remainingFraction":0.65,"resetTime":"2026-12-16T00:00:00Z"},{"modelId":"gemini-2.5-flash","remainingFraction":0.9,"resetTime":"2026-12-16T00:00:00Z"}]}"#.utf8)
+    let now = parseISODate("2026-12-15T12:00:00Z")!
+    guard let status = GeminiPlanQuota.status(fromQuotaResponse: payload, now: now) else { expect(false, "gemini quota"); return }
+    expect(status.agent == .geminiCLI && status.windows.count == 2)
+    expect(status.windows[0].scope == "Pro" && abs(status.windows[0].usedPercent - 35.0) < 0.01)
+    expect(status.windows[1].scope == "Flash" && abs(status.windows[1].usedPercent - 10.0) < 0.01)
+    expect(status.tightest(now: now)?.scope == "Pro")
+}
+
+test("ai: Antigravity usage JSON") {
+    let payload = Data(#"{"buckets":[{"bucketId":"gemini-5h","remainingFraction":0.72,"resetTime":"2026-12-15T20:00:00Z"},{"bucketId":"3p-weekly","remainingFraction":0.40,"resetTime":"2026-12-20T00:00:00Z"}]}"#.utf8)
+    let now = parseISODate("2026-12-15T16:00:00Z")!
+    guard let status = AntigravityPlanQuota.status(fromUsageJSON: payload, now: now) else { expect(false, "antigravity quota"); return }
+    expect(status.agent == .antigravity && status.windows.count == 2)
+    expect(status.windows[0].minutes == 300 && abs(status.windows[0].usedPercent - 28.0) < 0.01)
+    expect(status.windows[1].minutes == 10_080 && abs(status.windows[1].usedPercent - 60.0) < 0.01)
+    expect(status.tightest(now: now)?.minutes == 10_080)
+}
+
 test("ai: formatting") {
     expect(AIFormat.tokens(845) == "845" && AIFormat.tokens(1234) == "1.2K" && AIFormat.tokens(45_600) == "46K")
     expect(AIFormat.tokens(4_560_000) == "4.6M" && AIFormat.tokens(123_000_000) == "123M" && AIFormat.tokens(2_500_000_000) == "2.5B")

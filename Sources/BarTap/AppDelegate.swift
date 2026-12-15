@@ -550,9 +550,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SettingsHost {
         let level = reveal.effectiveLevel
         var badge: Icons.Badge?
         if reveal.layoutProblem != nil && reveal.layoutProblem != .notReady { badge = .warning } else if keepAwake.isActive { badge = .awake }
-        let tip: String
+        let tip: String?
         if StatusBarController.isUnifiedMenuBarOS {
-            tip = "BarTap"
+            tip = nil
         } else if let p = reveal.layoutProblem, p != .notReady {
             tip = L("BarTap can't hide icons: its dividers are out of order. Right-click for help.")
         } else {
