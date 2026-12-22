@@ -19,6 +19,7 @@
 > **Fork Notice**: This repository is a customized fork based on **[ChenFangfc/BarTap](https://github.com/ChenFangfc/BarTap)** (`v1.6.1`), with enhancements for macOS 27, multi-agent AI quota rings, and unified Battery + Power monitoring:
 > - **macOS 27 Compatibility**: Avoids creating `10,000 pt` placeholder dividers that trigger macOS 27's native `<<` overflow chevron, skips obsolete `layer=25` watchdogs, and removes stray status-bar tooltips inside `<<`.
 > - **Compact AI Quota Rings (Brand Icons inside Rings)**: Replaces `CC`/`CX`/`GM` text tags with crisp monochrome vector brand glyphs centered inside compact `17 pt` progress rings with dynamic tight spacing; adds official **Antigravity** (`agy usage --json`) and **Gemini CLI** (read-only OAuth quota) support alongside **Claude Code** and **Codex**.
+> - **Unified Memory & Disk Dual-Ring Monitor**: Merges Memory and Disk into two ultra-compact `17 pt` icon rings (`42 pt` total) with automatic color thresholds (`<80%` neutral, `80–90%` orange, `≥90%` red) and a unified Memory + Disk detail panel.
 > - **Unified Battery & Power Module**: Merges all Power menu bar elements, animated power-flow diagram, history graph, 12 battery/adapter tiles, and per-app energy usage directly into the Battery module while keeping Bluetooth peripheral batteries and removing redundant helper footnotes.
 
 <div align="center">

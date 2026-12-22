@@ -513,7 +513,7 @@ final class AIUsageEngine {
         }
         do {
             try p.run()
-            queue.asyncAfter(deadline: .now() + 15) {
+            queue.asyncAfter(deadline: .now() + 25) {
                 lock.lock(); let done = finished; finished = true; lock.unlock()
                 if !done, p.isRunning { p.terminate() }
             }

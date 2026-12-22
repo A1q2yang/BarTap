@@ -23,6 +23,8 @@ enum StatsRenderer {
         var aiTags: [String] = []
         /// AI item: plan limits as what is left.
         var aiPlanLeft = false
+        /// True when the menu bar is dark (used when colored warning rings disable template mode).
+        var darkMenuBar = true
     }
 
     // MARK: Fixed geometry
@@ -244,12 +246,29 @@ enum StatsRenderer {
         return aiIconSize + 2 + elementsWidth(.ai, elements, o)
     }
 
+    private static func memDiskPercentText(_ fraction: Double?) -> String? {
+        guard let f = fraction else { return nil }
+        return "\(Int((min(max(f, 0), 1) * 100).rounded()))%"
+    }
+
+    private static func memDiskWidth(_ elements: [StatsElement], _ s: StatsSnapshot?) -> CGFloat {
+        let showPct = elements.contains(.percent)
+        let memPct = showPct ? (memDiskPercentText(s?.memory?.usedFraction) ?? (s == nil ? "68%" : nil)) : nil
+        let diskPct = showPct ? (memDiskPercentText(s.flatMap(bootVolume)?.usedFraction) ?? (s == nil ? "54%" : nil)) : nil
+        let seg1 = aiRingSize + (memPct.map { aiElementGap + textWidth($0, aiCompactFont) } ?? 0)
+        let seg2 = aiRingSize + (diskPct.map { aiElementGap + textWidth($0, aiCompactFont) } ?? 0)
+        return 2 * inset + seg1 + aiAgentGap + seg2
+    }
+
     private static func elementsWidth(_ m: StatsModule, _ elements: [StatsElement], _ o: Options) -> CGFloat {
         elements.reduce(0) { $0 + elementWidth($1, m, o) } + gap(m) * CGFloat(max(elements.count - 1, 0))
     }
 
     static func width(_ m: StatsModule, _ elements: [StatsElement], _ o: Options, _ s: StatsSnapshot? = nil) -> CGFloat {
         guard !elements.isEmpty else { return 2 * inset }
+        if m == .memory, elements.contains(.ring) {
+            return memDiskWidth(elements, s)
+        }
         if m == .ai, !o.aiTags.isEmpty {
             let total = o.aiTags.reduce(CGFloat(0)) { $0 + aiSegmentWidth(for: $1, elements, o, s) }
             return 2 * inset + total + aiAgentGap * CGFloat(o.aiTags.count - 1)
@@ -262,10 +281,11 @@ enum StatsRenderer {
     /// Pre-rendered 2x bitmap (cheaper for AppKit to ship to the menu bar host than a lazily
     /// drawn image).
     static func image(_ m: StatsModule, _ elements: [StatsElement], _ s: StatsSnapshot?, _ o: Options, now: Date = Date()) -> NSImage {
-        bitmap(width: width(m, elements, o, s)) { rect in draw(m, elements, s, o, rect, now) }
+        let needsColor = m == .memory && elements.contains(.ring) && memDiskNeedsColor(s)
+        return bitmap(width: width(m, elements, o, s), template: !needsColor) { rect in draw(m, elements, s, o, rect, now) }
     }
 
-    static func bitmap(width w: CGFloat, scale: CGFloat = 2, _ draw: (NSRect) -> Void) -> NSImage {
+    static func bitmap(width w: CGFloat, scale: CGFloat = 2, template: Bool = true, _ draw: (NSRect) -> Void) -> NSImage {
         let size = NSSize(width: w, height: height)
         let img = NSImage(size: size)
         if let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(ceil(w * scale)), pixelsHigh: Int(height * scale),
@@ -279,7 +299,7 @@ enum StatsRenderer {
             NSGraphicsContext.restoreGraphicsState()
             img.addRepresentation(rep)
         }
-        img.isTemplate = true
+        img.isTemplate = template
         return img
     }
 
@@ -292,6 +312,35 @@ enum StatsRenderer {
 
     private static func draw(_ m: StatsModule, _ elements: [StatsElement], _ s: StatsSnapshot?, _ o: Options, _ r: NSRect, _ now: Date) {
         var x = r.minX + inset
+        if m == .memory, elements.contains(.ring) {
+            let showPct = elements.contains(.percent)
+            let memFrac = s?.memory?.usedFraction
+            let diskFrac = s.flatMap(bootVolume)?.usedFraction
+            let colored = memDiskNeedsColor(s)
+            let memColor = thresholdColor(memFrac, colored: colored, dark: o.darkMenuBar)
+            let diskColor = thresholdColor(diskFrac, colored: colored, dark: o.darkMenuBar)
+            iconRing(memFrac ?? 0, center: NSPoint(x: x + aiRingSize / 2, y: r.midY), color: memColor) { c, sz in
+                drawMemoryGlyph(center: c, size: sz, color: memColor)
+            }
+            x += aiRingSize
+            if showPct, let txt = memDiskPercentText(memFrac) {
+                x += aiElementGap
+                let w = textWidth(txt, aiCompactFont)
+                single(txt, box: NSRect(x: x, y: r.minY, width: w, height: r.height), font: aiCompactFont, align: .left, color: memColor)
+                x += w
+            }
+            x += aiAgentGap
+            iconRing(diskFrac ?? 0, center: NSPoint(x: x + aiRingSize / 2, y: r.midY), color: diskColor) { c, sz in
+                drawDiskGlyph(center: c, size: sz, color: diskColor)
+            }
+            x += aiRingSize
+            if showPct, let txt = memDiskPercentText(diskFrac) {
+                x += aiElementGap
+                let w = textWidth(txt, aiCompactFont)
+                single(txt, box: NSRect(x: x, y: r.minY, width: w, height: r.height), font: aiCompactFont, align: .left, color: diskColor)
+            }
+            return
+        }
         if m == .ai, !o.aiTags.isEmpty {
             let inlineRing = elements.contains(.aiPlan)
             for (i, tag) in o.aiTags.enumerated() {
@@ -588,9 +637,9 @@ enum StatsRenderer {
 
     // MARK: Primitives
 
-    private static func single(_ s: String, box: NSRect, font: NSFont = valueFont, align: NSTextAlignment = .right) {
+    private static func single(_ s: String, box: NSRect, font: NSFont = valueFont, align: NSTextAlignment = .right, color: NSColor = .black) {
         let lineHeight = ceil(font.ascender - font.descender)
-        text(s, font, NSRect(x: box.minX, y: box.minY + (box.height - lineHeight) / 2 - 0.5, width: box.width, height: lineHeight), align: align)
+        text(s, font, NSRect(x: box.minX, y: box.minY + (box.height - lineHeight) / 2 - 0.5, width: box.width, height: lineHeight), align: align, color: color)
     }
 
     private static func twoLines(_ top: String, _ bottom: String, box: NSRect) {
@@ -602,11 +651,11 @@ enum StatsRenderer {
         text(s, lineFont, NSRect(x: x, y: top ? 10.5 : 0.5, width: 14, height: 11), align: .left)
     }
 
-    private static func text(_ s: String, _ font: NSFont, _ r: NSRect, align: NSTextAlignment) {
+    private static func text(_ s: String, _ font: NSFont, _ r: NSRect, align: NSTextAlignment, color: NSColor = .black) {
         let p = NSMutableParagraphStyle()
         p.alignment = align
         p.lineBreakMode = .byClipping
-        (s as NSString).draw(in: r, withAttributes: [.font: font, .foregroundColor: NSColor.black, .paragraphStyle: p])
+        (s as NSString).draw(in: r, withAttributes: [.font: font, .foregroundColor: color, .paragraphStyle: p])
     }
 
     /// History as vertical bars, newest on the right, with a faint baseline.
@@ -687,14 +736,29 @@ enum StatsRenderer {
         arc.stroke()
     }
 
-    /// Compact quota ring with the AI agent's monochrome brand icon centered inside.
-    private static func agentRing(_ fraction: Double, tag: String, center c: NSPoint) {
+    /// Threshold color for usage rings: <80% normal, 80–90% orange, >=90% red.
+    private static func memDiskNeedsColor(_ s: StatsSnapshot?) -> Bool {
+        let mem = s?.memory?.usedFraction ?? 0
+        let disk = s.flatMap(bootVolume)?.usedFraction ?? 0
+        return mem >= 0.80 || disk >= 0.80
+    }
+
+    private static func thresholdColor(_ fraction: Double?, colored: Bool, dark: Bool) -> NSColor {
+        guard colored else { return .black }
+        let f = fraction ?? 0
+        if f >= 0.90 { return NSColor(srgbRed: 1.0, green: 0.27, blue: 0.23, alpha: 1.0) }
+        if f >= 0.80 { return NSColor(srgbRed: 1.0, green: 0.62, blue: 0.04, alpha: 1.0) }
+        return dark ? .white : .black
+    }
+
+    /// Compact quota ring with a centered monochrome vector glyph.
+    private static func iconRing(_ fraction: Double, center c: NSPoint, color: NSColor = .black, drawGlyph: (NSPoint, CGFloat) -> Void) {
         let lineWidth: CGFloat = 1.9
         let radius = (aiRingSize - lineWidth) / 2
         let track = NSBezierPath()
         track.appendArc(withCenter: c, radius: radius, startAngle: 0, endAngle: 360)
         track.lineWidth = lineWidth
-        NSColor.black.withAlphaComponent(0.24).setStroke()
+        color.withAlphaComponent(0.26).setStroke()
         track.stroke()
         let f = min(max(fraction, 0), 1)
         if f > 0.005 {
@@ -702,10 +766,54 @@ enum StatsRenderer {
             arc.appendArc(withCenter: c, radius: radius, startAngle: 90, endAngle: 90 - 360 * CGFloat(min(f, 0.999)), clockwise: true)
             arc.lineWidth = lineWidth
             arc.lineCapStyle = .round
-            NSColor.black.setStroke()
+            color.setStroke()
             arc.stroke()
         }
-        drawAgentGlyph(tag, center: c, size: 8.4)
+        drawGlyph(c, 8.4)
+    }
+
+    /// Compact quota ring with the AI agent's monochrome brand icon centered inside.
+    private static func agentRing(_ fraction: Double, tag: String, center c: NSPoint) {
+        iconRing(fraction, center: c) { center, size in
+            drawAgentGlyph(tag, center: center, size: size)
+        }
+    }
+
+    /// Crisp monochrome RAM module glyph centered inside the Memory ring.
+    private static func drawMemoryGlyph(center c: NSPoint, size: CGFloat, color: NSColor = .black) {
+        color.set()
+        let bodyW = size * 0.72, bodyH = size * 0.54
+        let body = NSRect(x: c.x - bodyW / 2, y: c.y - bodyH / 2 + 0.5, width: bodyW, height: bodyH)
+        let outline = NSBezierPath(roundedRect: body, xRadius: 1.0, yRadius: 1.0)
+        outline.lineWidth = 1.1
+        outline.stroke()
+        // Two inner chip squares
+        let chipW = bodyW * 0.24, chipH = bodyH * 0.48
+        NSRect(x: c.x - bodyW * 0.28, y: body.midY - chipH / 2, width: chipW, height: chipH).fill()
+        NSRect(x: c.x + bodyW * 0.04, y: body.midY - chipH / 2, width: chipW, height: chipH).fill()
+        // Three bottom contact pins
+        let pinY = body.minY - 1.3
+        for dx in [-bodyW * 0.25, 0, bodyW * 0.25] {
+            NSRect(x: c.x + dx - 0.5, y: pinY, width: 1.0, height: 1.2).fill()
+        }
+    }
+
+    /// Crisp monochrome SSD / hard drive glyph centered inside the Disk ring.
+    private static func drawDiskGlyph(center c: NSPoint, size: CGFloat, color: NSColor = .black) {
+        color.set()
+        let w = size * 0.78, h = size * 0.56
+        let box = NSRect(x: c.x - w / 2, y: c.y - h / 2, width: w, height: h)
+        let outline = NSBezierPath(roundedRect: box, xRadius: 1.3, yRadius: 1.3)
+        outline.lineWidth = 1.1
+        outline.stroke()
+        // Horizontal slot divider + LED dot
+        let slotY = box.minY + h * 0.42
+        let slot = NSBezierPath()
+        slot.move(to: NSPoint(x: box.minX + 0.6, y: slotY))
+        slot.line(to: NSPoint(x: box.maxX - 0.6, y: slotY))
+        slot.lineWidth = 0.9
+        slot.stroke()
+        NSBezierPath(ovalIn: NSRect(x: box.maxX - 2.6, y: box.minY + 0.9, width: 1.3, height: 1.3)).fill()
     }
 
     /// Crisp vector brand icon for each AI agent (rendered in monochrome template black).
@@ -839,6 +947,11 @@ enum StatsRenderer {
             }
             let parts = o.aiTags.isEmpty ? [sig(s?.ai?.total)] : o.aiTags.map { tag in sig(s?.ai?.perAgent.first { $0.agent.tag == tag }?.figure) }
             return head + "|" + o.aiTags.joined(separator: ",") + (o.aiPlanLeft ? "|left|" : "|used|") + parts.joined(separator: "#")
+        }
+        if m == .memory, elements.contains(.ring) {
+            let mem = s?.memory.map { String(Int(($0.usedFraction * 100).rounded())) } ?? "-"
+            let disk = s.flatMap(bootVolume).map { String(Int(($0.usedFraction * 100).rounded())) } ?? "-"
+            return head + "|memdisk|\(mem)|\(disk)|\(elements.contains(.percent))|\(o.darkMenuBar)"
         }
         guard let s else {
             return elements.contains(.clock) ? head + "|" + clockText(o.clockFormat, now) : head + "|nil"

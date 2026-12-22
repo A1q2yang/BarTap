@@ -7,7 +7,7 @@ enum StatsNames {
         switch m {
         case .cpu: return L("CPU")
         case .gpu: return "GPU"
-        case .memory: return L("Memory")
+        case .memory: return L("Memory") + " · " + L("Disk")
         case .disk: return L("Disk")
         case .network: return L("Network")
         case .sensors: return L("Sensors")
@@ -179,9 +179,9 @@ final class StatsModulesView: NSStackView {
     func rebuild() {
         arrangedSubviews.forEach { $0.removeFromSuperview() }
         targets.removeAll()
-        let enabled = settings.statsModules.filter { $0 != .power }
+        let enabled = settings.statsModules.filter { $0 != .power && $0 != .disk }
         let live = liveSnapshot()
-        for m in enabled + StatsModule.allCases.filter({ $0 != .power && !enabled.contains($0) }) {
+        for m in enabled + StatsModule.allCases.filter({ $0 != .power && $0 != .disk && !enabled.contains($0) }) {
             addArrangedSubview(row(m, index: enabled.firstIndex(of: m), count: enabled.count, live: live))
         }
     }
@@ -198,7 +198,7 @@ final class StatsModulesView: NSStackView {
         let check = NSButton(checkboxWithTitle: StatsNames.module(m), target: nil, action: nil)
         check.state = on ? .on : .off
         check.target = target { _ in
-            var list = s.statsModules.filter { $0 != .power }
+            var list = s.statsModules.filter { $0 != .power && $0 != .disk }
             if check.state == .on { if !list.contains(m) { list.append(m) } } else { list.removeAll { $0 == m } }
             s.statsModules = list
         }
@@ -238,7 +238,7 @@ final class StatsModulesView: NSStackView {
             b.setAccessibilityLabel(tip)
             b.target = target { _ in
                 guard let i = index else { return }
-                var list = s.statsModules.filter { $0 != .power }
+                var list = s.statsModules.filter { $0 != .power && $0 != .disk }
                 let j = i + delta
                 guard list.indices.contains(i), list.indices.contains(j) else { return }
                 list.swapAt(i, j)

@@ -548,8 +548,8 @@ test("stats: settings") {
         expect(!m.presets.isEmpty && !m.elements.isEmpty)
         for p in m.presets { expect(m.sanitized(p) == p, "\(m) preset uses only its own elements, once: \(p)") }
     }
-    expect(s.statsElements(.memory) == [.pie, .percent] && s.statsElements(.disk) == [.pie, .percent]
-           && s.statsElements(.battery) == [.battery, .percent], "classic iStat layouts are the defaults")
+    expect(s.statsElements(.memory) == [.ring] && s.statsElements(.disk) == [.pie, .percent]
+           && s.statsElements(.battery) == [.battery, .percent], "default layouts match presets")
     expect(s.clockFormat == "EEE HH:mm")
     s.worldClocks = ["Asia/Tokyo", "Not/AZone", "Europe/London"]
     expect(s.worldClocks == ["Asia/Tokyo", "Europe/London"], "invalid time zones are dropped")
@@ -998,13 +998,13 @@ test("ai: Gemini plan quota") {
 }
 
 test("ai: Antigravity usage JSON") {
-    let payload = Data(#"{"buckets":[{"bucketId":"gemini-5h","remainingFraction":0.72,"resetTime":"2026-12-15T20:00:00Z"},{"bucketId":"3p-weekly","remainingFraction":0.40,"resetTime":"2026-12-20T00:00:00Z"}]}"#.utf8)
-    let now = parseISODate("2026-12-15T16:00:00Z")!
+    let payload = Data(#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.5234,"reset_time":"2026-12-21T02:29:35Z"},{"id":"gemini-5h","window":"5h","remaining_fraction":0.2028,"reset_time":"2026-12-15T12:19:37Z"}]},{"name":"Claude and GPT models","buckets":[{"id":"3p-weekly","window":"weekly","remaining_fraction":1},{"id":"3p-5h","window":"5h","remaining_fraction":1}]}]}}}"#.utf8)
+    let now = parseISODate("2026-12-15T09:00:00Z")!
     guard let status = AntigravityPlanQuota.status(fromUsageJSON: payload, now: now) else { expect(false, "antigravity quota"); return }
-    expect(status.agent == .antigravity && status.windows.count == 2)
-    expect(status.windows[0].minutes == 300 && abs(status.windows[0].usedPercent - 28.0) < 0.01)
-    expect(status.windows[1].minutes == 10_080 && abs(status.windows[1].usedPercent - 60.0) < 0.01)
-    expect(status.tightest(now: now)?.minutes == 10_080)
+    expect(status.agent == .antigravity && status.windows.count == 4)
+    expect(status.windows[0].minutes == 10_080 && status.windows[0].scope == "Gemini" && abs(status.windows[0].usedPercent - 47.66) < 0.05)
+    expect(status.windows[1].minutes == 300 && status.windows[1].scope == "Gemini" && abs(status.windows[1].usedPercent - 79.72) < 0.05)
+    expect(status.tightest(now: now)?.minutes == 300)
 }
 
 test("ai: formatting") {

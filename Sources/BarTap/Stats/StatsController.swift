@@ -60,8 +60,9 @@ final class StatsController: NSObject, NSMenuDelegate {
     }
 
     var options: StatsRenderer.Options {
-        StatsRenderer.Options(fahrenheit: settings.statsFahrenheit, bits: settings.statsNetworkBits, clockFormat: settings.clockFormat,
-                              aiTags: settings.aiPerAgent ? aiAgentsShown().map(\.tag) : [], aiPlanLeft: settings.aiPlanLeft)
+        let dark = (items[.memory] ?? combinedItem ?? items.values.first)?.button?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return StatsRenderer.Options(fahrenheit: settings.statsFahrenheit, bits: settings.statsNetworkBits, clockFormat: settings.clockFormat,
+                                     aiTags: settings.aiPerAgent ? aiAgentsShown().map(\.tag) : [], aiPlanLeft: settings.aiPlanLeft, darkMenuBar: dark)
     }
 
     /// Agents the AI item counts: the chosen ones (all, if none chosen) that exist on this Mac.
@@ -167,15 +168,25 @@ final class StatsController: NSObject, NSMenuDelegate {
     private var anchorRetries = 0
 
     func apply() {
-        // Migrate legacy standalone Power module into unified Battery module.
-        if settings.statsModules.contains(.power) {
+        // Migrate legacy standalone Power / Disk modules into unified Battery / Memory+Disk modules.
+        if settings.statsModules.contains(.power) || settings.statsModules.contains(.disk) {
             var migrated = settings.statsModules
-            let powerElems = settings.statsElements(.power)
-            if !migrated.contains(.battery) {
-                if let idx = migrated.firstIndex(of: .power) { migrated[idx] = .battery }
-                settings.setStatsElements(.battery, powerElems)
-            } else {
-                migrated.removeAll { $0 == .power }
+            if migrated.contains(.power) {
+                let powerElems = settings.statsElements(.power)
+                if !migrated.contains(.battery) {
+                    if let idx = migrated.firstIndex(of: .power) { migrated[idx] = .battery }
+                    settings.setStatsElements(.battery, powerElems)
+                } else {
+                    migrated.removeAll { $0 == .power }
+                }
+            }
+            if migrated.contains(.disk) {
+                if !migrated.contains(.memory) {
+                    if let idx = migrated.firstIndex(of: .disk) { migrated[idx] = .memory }
+                } else {
+                    migrated.removeAll { $0 == .disk }
+                }
+                settings.setStatsElements(.memory, [.ring])
             }
             settings.statsModules = migrated
             return
@@ -689,7 +700,7 @@ final class StatsController: NSObject, NSMenuDelegate {
 
     /// The details' bottom row: what the menu's footer offered.
     private func footerActions(for module: StatsModule) -> [DetailAction] {
-        let volumes = module == .disk ? ejectableVolumes() : []
+        let volumes = (module == .disk || module == .memory) ? ejectableVolumes() : []
         return DetailActions.list(for: module, muted: audio?.state?.muted == true, canMute: audio?.state?.canMute == true,
                                   volumes: volumes.map(\.name)) { [weak self] command in self?.run(command, volumes: volumes.map(\.url)) }
     }
@@ -724,7 +735,7 @@ final class StatsController: NSObject, NSMenuDelegate {
         switch m {
         case .cpu: return L("CPU")
         case .gpu: return "GPU"
-        case .memory: return L("Memory")
+        case .memory: return L("Memory") + " · " + L("Disk")
         case .disk: return L("Disk")
         case .network: return L("Network")
         case .sensors: return L("Sensors")

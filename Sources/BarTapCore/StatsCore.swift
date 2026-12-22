@@ -264,7 +264,7 @@ public enum StatsModule: String, CaseIterable {
         switch self {
         case .cpu: return [[.graph, .percent], [.graph], [.percent], [.cores], [.bar, .percent], [.ring, .percent], [.label, .percent], [.label, .graph, .percent]]
         case .gpu: return [[.graph, .percent], [.graph], [.percent], [.bar, .percent], [.ring, .percent], [.label, .percent]]
-        case .memory: return [[.pie, .percent], [.usedFree], [.pie, .usedFree], [.pie], [.percent], [.used], [.bar, .percent], [.ring, .percent], [.graph, .percent], [.label, .percent]]
+        case .memory: return [[.ring], [.ring, .percent], [.pie, .percent], [.usedFree], [.pie, .usedFree], [.pie], [.percent], [.used], [.bar, .percent], [.graph, .percent], [.label, .percent]]
         case .disk: return [[.pie, .percent], [.readWrite], [.pie, .readWrite], [.usedFree], [.free], [.pie], [.percent], [.graph, .readWrite], [.label, .percent]]
         case .network: return [[.rates], [.graph], [.graph, .rates], [.label, .rates]]
         case .sensors: return [[.temperature], [.tempFan], [.temperature, .fan], [.power], [.label, .temperature]]

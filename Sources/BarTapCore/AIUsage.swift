@@ -1160,12 +1160,20 @@ public enum AntigravityPlanQuota {
         if let arr = root as? [[String: Any]] {
             buckets = arr
         } else if let dict = root as? [String: Any] {
-            for key in ["buckets", "quotas", "limits", "models"] {
-                if let arr = dict[key] as? [[String: Any]] { buckets.append(contentsOf: arr) }
+            var containers: [[String: Any]] = [dict]
+            if let cmd = dict["command"] as? [String: Any] {
+                containers.append(cmd)
+                if let dataObj = cmd["data"] as? [String: Any] { containers.append(dataObj) }
             }
-            if let groups = dict["groups"] as? [[String: Any]] {
-                for g in groups {
-                    if let arr = g["buckets"] as? [[String: Any]] { buckets.append(contentsOf: arr) }
+            if let dataObj = dict["data"] as? [String: Any] { containers.append(dataObj) }
+            for container in containers {
+                for key in ["buckets", "quotas", "limits", "models"] {
+                    if let arr = container[key] as? [[String: Any]] { buckets.append(contentsOf: arr) }
+                }
+                if let groups = container["groups"] as? [[String: Any]] {
+                    for g in groups {
+                        if let arr = g["buckets"] as? [[String: Any]] { buckets.append(contentsOf: arr) }
+                    }
                 }
             }
         }
@@ -1197,7 +1205,7 @@ public enum AntigravityPlanQuota {
             var scope: String?
             if id.contains("gemini") { scope = "Gemini" }
             else if id.contains("3p") || id.contains("claude") || id.contains("gpt") { scope = "3P" }
-            let reset = parseISODate((b["resetTime"] as? String) ?? (b["resetsAt"] as? String) ?? (b["resets_at"] as? String))
+            let reset = parseISODate((b["reset_time"] as? String) ?? (b["resetTime"] as? String) ?? (b["resetsAt"] as? String) ?? (b["resets_at"] as? String))
             if let idx = windows.firstIndex(where: { $0.minutes == minutes && $0.scope == scope }) {
                 if used > windows[idx].usedPercent {
                     windows[idx] = AIPlanWindow(minutes: minutes, usedPercent: used, resetsAt: reset, scope: scope)

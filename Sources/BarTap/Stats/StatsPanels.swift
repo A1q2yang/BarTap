@@ -300,10 +300,11 @@ final class MemoryPanel: StatsPanel {
     private var big: NSTextField!
     private var graph: GraphView!
     private var procs: [(NSTextField, NSTextField)] = []
+    private var volumeRows: [(NSTextField, NSTextField)] = []
 
     override init() {
         super.init()
-        big = header(L("Memory"))
+        big = header(L("Memory") + " · " + L("Disk"))
         graph = graph(colors: [.systemGreen])
         row(L("Pressure"), key: "pressure")
         row(L("App memory"), key: "app", color: .systemGreen)
@@ -312,8 +313,10 @@ final class MemoryPanel: StatsPanel {
         row(L("Cached files"), key: "cached", color: .systemGray)
         row(L("Free"), key: "free")
         row(L("Swap used"), key: "swap")
-        row(L("Page ins"), key: "pageins")
-        row(L("Page outs"), key: "pageouts")
+        section(L("Disk"))
+        volumeRows = dynamicRows(3, prefix: "v")
+        row(L("Read"), key: "read", color: .systemBlue)
+        row(L("Write"), key: "write", color: .systemRed)
         section(L("Processes"))
         procs = dynamicRows(5, prefix: "p")
         finishLayout()
@@ -323,7 +326,12 @@ final class MemoryPanel: StatsPanel {
 
     override func update(_ s: StatsSnapshot, _ o: StatsRenderer.Options) {
         if let m = s.memory {
-            big.stringValue = "\(StatFormat.bytes(m.used)) / \(StatFormat.bytes(m.total, decimals: 0))"
+            let memPart = "\(StatFormat.bytes(m.used)) / \(StatFormat.bytes(m.total, decimals: 0))"
+            if let boot = StatsRenderer.bootVolume(s) {
+                big.stringValue = "\(memPart) · \(StatFormat.percent(boot.usedFraction))"
+            } else {
+                big.stringValue = memPart
+            }
             set("app", StatFormat.bytes(m.app))
             set("wired", StatFormat.bytes(m.wired))
             set("compressed", StatFormat.bytes(m.compressed))
@@ -336,9 +344,19 @@ final class MemoryPanel: StatsPanel {
         case .critical: set("pressure", L("Critical"))
         }
         set("swap", "\(StatFormat.bytes(s.swap.used)) / \(StatFormat.bytes(s.swap.total))")
-        set("pageins", StatFormat.rate(s.pageInRate))
-        set("pageouts", StatFormat.rate(s.pageOutRate))
         graph.series = [s.memoryHistory]
+        for (i, row) in volumeRows.enumerated() {
+            if i < s.volumes.count {
+                let v = s.volumes[i]
+                row.0.stringValue = v.name
+                row.1.stringValue = "\(StatFormat.percent(v.usedFraction)) · \(L("%@ free", StatFormat.bytes(v.free, decimals: 0)))"
+            } else {
+                row.0.stringValue = ""
+                row.1.stringValue = ""
+            }
+        }
+        set("read", StatFormat.rate(s.diskRead, bits: false))
+        set("write", StatFormat.rate(s.diskWrite, bits: false))
         for (i, row) in procs.enumerated() {
             if i < s.topMemory.count {
                 row.0.stringValue = s.topMemory[i].name

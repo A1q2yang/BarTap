@@ -327,7 +327,7 @@ final class StatsEngine {
                 }
             }
         }
-        if active.contains(.disk) {
+        if active.contains(.disk) || active.contains(.memory) {
             let io = DiskReader.ioCounters()
             if let p = prevDisk {
                 s.diskRead = CounterMath.rate(previous: p.r, current: io.read, seconds: now - p.t)
@@ -338,7 +338,7 @@ final class StatsEngine {
             prevDisk = (io.read, io.write, now)
             s.diskReadHistory = diskRHistory.values
             s.diskWriteHistory = diskWHistory.values
-            if now - lastVolumeTime > 15 || detail.contains(.disk) {
+            if now - lastVolumeTime > 15 || detail.contains(.disk) || detail.contains(.memory) {
                 lastVolumes = DiskReader.volumes()
                 lastVolumeTime = now
             }
