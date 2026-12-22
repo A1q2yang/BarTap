@@ -287,38 +287,41 @@ final class DetailContent: NSView {
     }
 }
 
-/// Menu material with rounded corners behind the content (the window's shadow follows the mask).
+/// Crisp white card with rounded corners behind the content (matching the clean light preview).
 final class DetailChrome: NSView {
-    static let radius: CGFloat = 10
-    let effect = NSVisualEffectView()
+    static let radius: CGFloat = 12
     private(set) var content: DetailContent
 
     init(content: DetailContent) {
         self.content = content
         super.init(frame: NSRect(origin: .zero, size: content.frame.size))
-        effect.material = .menu
-        effect.blendingMode = .behindWindow
-        // Always the active look: the window belongs to an app that is never active.
-        effect.state = .active
-        effect.maskImage = Self.mask
-        effect.frame = bounds
-        effect.autoresizingMask = [.width, .height]
-        addSubview(effect)
+        appearance = NSAppearance(named: .aqua)
+        backdrop.frame = bounds
+        backdrop.autoresizingMask = [.width, .height]
+        addSubview(backdrop)
         addSubview(content)
         border.frame = bounds
         border.autoresizingMask = [.width, .height]
         addSubview(border)
     }
 
+    private let backdrop = Backdrop()
     private let border = Border()
 
-    /// A hairline around the edge, as menus have (stronger in dark mode).
+    private final class Backdrop: NSView {
+        override func draw(_ dirtyRect: NSRect) {
+            NSColor(srgbRed: 0.995, green: 0.996, blue: 1.0, alpha: 0.99).setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: DetailChrome.radius, yRadius: DetailChrome.radius).fill()
+        }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    /// A subtle hairline around the white card edge.
     private final class Border: NSView {
         override func draw(_ dirtyRect: NSRect) {
-            let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            (dark ? NSColor(white: 1, alpha: 0.14) : NSColor(white: 0, alpha: 0.10)).setStroke()
+            NSColor(white: 0, alpha: 0.10).setStroke()
             let p = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.25, dy: 0.25), xRadius: DetailChrome.radius, yRadius: DetailChrome.radius)
-            p.lineWidth = 0.5
+            p.lineWidth = 0.75
             p.stroke()
         }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -331,19 +334,8 @@ final class DetailChrome: NSView {
     func fit() {
         setFrameSize(content.frame.size)
         content.setFrameOrigin(.zero)
+        backdrop.needsDisplay = true
         border.needsDisplay = true
-    }
-
-    static var mask: NSImage {
-        let r = radius
-        let img = NSImage(size: NSSize(width: 2 * r + 1, height: 2 * r + 1), flipped: false) { rect in
-            NSColor.black.setFill()
-            NSBezierPath(roundedRect: rect, xRadius: r, yRadius: r).fill()
-            return true
-        }
-        img.capInsets = NSEdgeInsets(top: r, left: r, bottom: r, right: r)
-        img.resizingMode = .stretch
-        return img
     }
 }
 
@@ -359,6 +351,7 @@ final class DetailWindow: NSPanel {
         chrome = DetailChrome(content: content)
         super.init(contentRect: NSRect(origin: .zero, size: content.frame.size), styleMask: [.borderless, .nonactivatingPanel],
                    backing: .buffered, defer: true)
+        appearance = NSAppearance(named: .aqua)
         isFloatingPanel = true
         level = .popUpMenu
         hidesOnDeactivate = false

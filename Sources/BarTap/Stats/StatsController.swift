@@ -194,8 +194,8 @@ final class StatsController: NSObject, NSMenuDelegate {
         let wanted = settings.statsModules
         // New items are placed relative to the toggle. Right after launch the toggle may not be
         // laid out yet; wait for it (briefly) rather than dropping items into the Hidden section.
-        var anchor = toggleKeyProvider()
-        if awaitingItems && anchor == nil {
+        var anchor = StatusBarController.isUnifiedMenuBarOS ? nil : toggleKeyProvider()
+        if !StatusBarController.isUnifiedMenuBarOS, awaitingItems && anchor == nil {
             if anchorRetries < 40 {
                 anchorRetries += 1
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.apply() }

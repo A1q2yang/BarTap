@@ -697,6 +697,7 @@ final class PowerTilesView: NSView {
     struct Tile: Equatable {
         var label: String
         var value: String
+        var valueColor: NSColor? = nil
     }
     var tiles: [Tile] = [] {
         didSet {
@@ -731,7 +732,7 @@ final class PowerTilesView: NSView {
             var size: CGFloat = 13
             var attrs: [NSAttributedString.Key: Any] = [:]
             repeat {
-                attrs = [.font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: .semibold), .foregroundColor: NSColor.labelColor]
+                attrs = [.font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: .semibold), .foregroundColor: t.valueColor ?? NSColor.labelColor]
                 if (t.value as NSString).size(withAttributes: attrs).width <= r.width - 12 { break }
                 size -= 0.5
             } while size > 9

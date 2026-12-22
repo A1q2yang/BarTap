@@ -72,6 +72,123 @@ final class CoreBarsView: NSView {
     }
 }
 
+/// Horizontal segmented usage bar (e.g. App / Wired / Compressed / Cached memory).
+final class SegmentedBarView: NSView {
+    struct Segment {
+        var fraction: Double
+        var color: NSColor
+    }
+    var segments: [Segment] = [] { didSet { needsDisplay = true } }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let track = bounds.insetBy(dx: 0.5, dy: 0.5)
+        NSColor.labelColor.withAlphaComponent(0.08).setFill()
+        NSBezierPath(roundedRect: track, xRadius: track.height / 2, yRadius: track.height / 2).fill()
+        let inner = track.insetBy(dx: 1.5, dy: 1.5)
+        guard inner.width > 0 else { return }
+        NSGraphicsContext.saveGraphicsState()
+        NSBezierPath(roundedRect: inner, xRadius: inner.height / 2, yRadius: inner.height / 2).addClip()
+        var x = inner.minX
+        for seg in segments where seg.fraction > 0.002 {
+            let w = min(inner.maxX - x, inner.width * CGFloat(seg.fraction))
+            guard w > 0.5 else { continue }
+            seg.color.setFill()
+            NSRect(x: x, y: inner.minY, width: max(1, w - 1), height: inner.height).fill()
+            x += w
+        }
+        NSGraphicsContext.restoreGraphicsState()
+    }
+}
+
+/// Ranked rows with proportional bars, matching PowerAppsView's visual language.
+final class RankedBarsView: NSView {
+    struct Item: Equatable {
+        var title: String
+        var valueText: String
+        var fraction: Double
+        var color: NSColor
+    }
+    var items: [Item] = [] { didSet { if items != oldValue { needsDisplay = true } } }
+    var emptyText: String = "" { didSet { if emptyText != oldValue { needsDisplay = true } } }
+    var maxRows: Int = 4
+    static let rowHeight: CGFloat = 20
+
+    override var isFlipped: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let w = bounds.width
+        guard !items.isEmpty else {
+            if !emptyText.isEmpty {
+                (emptyText as NSString).draw(at: NSPoint(x: 0, y: 2),
+                                             withAttributes: [.font: NSFont.systemFont(ofSize: 11.5), .foregroundColor: NSColor.secondaryLabelColor])
+            }
+            return
+        }
+        let valueW: CGFloat = 62, barW: CGFloat = 68, gap: CGFloat = 8
+        let nameAttrs: [NSAttributedString.Key: Any] = {
+            let p = NSMutableParagraphStyle()
+            p.lineBreakMode = .byTruncatingTail
+            return [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.labelColor, .paragraphStyle: p]
+        }()
+        let valAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium), .foregroundColor: NSColor.labelColor]
+        for (i, item) in items.prefix(maxRows).enumerated() {
+            let y = CGFloat(i) * Self.rowHeight
+            let barX = w - valueW - gap - barW
+            (item.title as NSString).draw(in: NSRect(x: 0, y: y + 2, width: max(20, barX - gap), height: 16), withAttributes: nameAttrs)
+            let track = NSRect(x: barX, y: y + 7.5, width: barW, height: 5)
+            NSColor.labelColor.withAlphaComponent(0.08).setFill()
+            NSBezierPath(roundedRect: track, xRadius: 2.5, yRadius: 2.5).fill()
+            item.color.setFill()
+            let fillW = max(3, barW * CGFloat(min(max(item.fraction, 0), 1)))
+            NSBezierPath(roundedRect: NSRect(x: barX, y: y + 7.5, width: fillW, height: 5), xRadius: 2.5, yRadius: 2.5).fill()
+            let vs = (item.valueText as NSString).size(withAttributes: valAttrs)
+            (item.valueText as NSString).draw(at: NSPoint(x: w - vs.width, y: y + 2.5), withAttributes: valAttrs)
+        }
+    }
+}
+
+/// Rounded card showing mounted volumes with threshold-colored capacity bars.
+final class VolumeBarsView: NSView {
+    struct Row: Equatable {
+        var name: String
+        var detail: String
+        var fraction: Double
+    }
+    var rows: [Row] = [] { didSet { if rows != oldValue { needsDisplay = true } } }
+    static let rowHeight: CGFloat = 30
+    static let pad: CGFloat = 8
+
+    override var isFlipped: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let card = bounds.insetBy(dx: 0.5, dy: 0.5)
+        NSColor.labelColor.withAlphaComponent(0.05).setFill()
+        NSBezierPath(roundedRect: card, xRadius: 8, yRadius: 8).fill()
+        let nameAttrs: [NSAttributedString.Key: Any] = {
+            let p = NSMutableParagraphStyle()
+            p.lineBreakMode = .byTruncatingTail
+            return [.font: NSFont.systemFont(ofSize: 11.5, weight: .medium), .foregroundColor: NSColor.labelColor, .paragraphStyle: p]
+        }()
+        let innerW = bounds.width - Self.pad * 2
+        for (i, r) in rows.prefix(2).enumerated() {
+            let y = Self.pad + CGFloat(i) * Self.rowHeight
+            let color: NSColor = r.fraction >= 0.90 ? .systemRed : r.fraction >= 0.80 ? .systemOrange : .systemBlue
+            let detAttrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular),
+                .foregroundColor: r.fraction >= 0.80 ? color : NSColor.secondaryLabelColor,
+            ]
+            let ds = (r.detail as NSString).size(withAttributes: detAttrs)
+            (r.name as NSString).draw(in: NSRect(x: Self.pad, y: y, width: max(40, innerW - ds.width - 8), height: 15), withAttributes: nameAttrs)
+            (r.detail as NSString).draw(at: NSPoint(x: bounds.width - Self.pad - ds.width, y: y), withAttributes: detAttrs)
+            let track = NSRect(x: Self.pad, y: y + 18, width: innerW, height: 5)
+            NSColor.labelColor.withAlphaComponent(0.1).setFill()
+            NSBezierPath(roundedRect: track, xRadius: 2.5, yRadius: 2.5).fill()
+            color.setFill()
+            NSBezierPath(roundedRect: NSRect(x: Self.pad, y: y + 18, width: max(3, innerW * CGFloat(min(max(r.fraction, 0), 1))), height: 5), xRadius: 2.5, yRadius: 2.5).fill()
+        }
+    }
+}
+
 /// A vertical form of title, big value, graph and label/value rows.
 class StatsPanel: NSView {
     /// Most panels are 300 pt wide; Power's diagram needs more.
@@ -198,72 +315,59 @@ class StatsPanel: NSView {
 }
 
 final class CPUPanel: StatsPanel {
+    override class var width: CGFloat { 392 }
     private var big: NSTextField!
     private var graph: GraphView!
+    private let tiles = PowerTilesView()
     private var cores = CoreBarsView()
-    private var procs: [(NSTextField, NSTextField)] = []
+    private let procs = RankedBarsView()
 
     override init() {
         super.init()
         big = header(L("CPU"))
         graph = graph(colors: [.systemBlue])
-        row(L("User"), key: "user", color: .systemBlue)
-        row(L("System"), key: "system", color: .systemRed)
-        row(L("Idle"), key: "idle")
+        addFixed(tiles, height: PowerTilesView.tileHeight)
         section(L("Cores"))
-        row(L("Efficiency cores"), key: "ecores", color: .systemTeal)
-        row(L("Performance cores"), key: "pcores", color: .systemBlue)
-        cores.translatesAutoresizingMaskIntoConstraints = false
-        cores.widthAnchor.constraint(equalToConstant: Self.width - 28).isActive = true
-        cores.heightAnchor.constraint(equalToConstant: 30).isActive = true
-        stack.addArrangedSubview(cores)
+        addFixed(cores, height: 32)
         section(L("Processes"))
-        procs = dynamicRows(5, prefix: "p")
-        section(L("System"))
-        row("GPU", key: "gpu")
-        row(L("CPU temperature"), key: "temp")
-        row(L("Fans"), key: "fans")
-        row(L("Load average"), key: "load")
-        row(L("Processes"), key: "procs")
-        row(L("Uptime"), key: "uptime")
+        procs.maxRows = 4
+        addFixed(procs, height: RankedBarsView.rowHeight * 4)
         finishLayout()
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
+    private func addFixed(_ v: NSView, height: CGFloat) {
+        v.translatesAutoresizingMaskIntoConstraints = false
+        stack.addArrangedSubview(v)
+        v.widthAnchor.constraint(equalToConstant: Self.width - 28).isActive = true
+        v.heightAnchor.constraint(equalToConstant: height).isActive = true
+    }
+
     override func update(_ s: StatsSnapshot, _ o: StatsRenderer.Options) {
+        let userText = s.cpu.map { StatFormat.percent($0.user) } ?? "–"
+        let sysText = s.cpu.map { StatFormat.percent($0.system) } ?? "–"
+        let gpuText = s.gpu.map { StatFormat.percent($0) } ?? "–"
+        let tempText = s.sensors?.cpu.map { StatFormat.temperature($0, fahrenheit: o.fahrenheit) }
+            ?? (s.loadAverage.first.map { String(format: "%.2f", $0) } ?? "–")
         if let c = s.cpu {
-            // macOS lists efficiency cores first on Apple silicon.
-            let e = s.coreLayout.efficiency
-            if e > 0, c.perCore.count > e {
-                let ec = c.perCore.prefix(e), pc = c.perCore.dropFirst(e)
-                set("ecores", StatFormat.percent(ec.reduce(0, +) / Double(ec.count)))
-                set("pcores", StatFormat.percent(pc.reduce(0, +) / Double(pc.count)))
-            }
             big.stringValue = StatFormat.percent(c.total)
-            set("user", StatFormat.percent(c.user))
-            set("system", StatFormat.percent(c.system))
-            set("idle", StatFormat.percent(1 - c.total))
             cores.efficiencyCount = s.coreLayout.efficiency
             cores.values = c.perCore
         }
+        tiles.tiles = [
+            .init(label: L("User"), value: userText),
+            .init(label: L("System"), value: sysText),
+            .init(label: "GPU", value: gpuText),
+            .init(label: s.sensors?.cpu != nil ? L("Temperature") : L("Load average"), value: tempText),
+        ]
         graph.series = [s.cpuHistory]
         let cpuCount = Double(max(s.cpu?.perCore.count ?? 1, 1))
-        for (i, row) in procs.enumerated() {
-            if i < s.topCPU.count {
-                row.0.stringValue = s.topCPU[i].name
-                row.1.stringValue = StatFormat.percent(min(1, s.topCPU[i].cpu / cpuCount))
-            } else {
-                row.0.stringValue = ""
-                row.1.stringValue = ""
-            }
+        let top = max(s.topCPU.first.map { min(1, $0.cpu / cpuCount) } ?? 0.01, 0.01)
+        procs.items = s.topCPU.prefix(4).map { p in
+            let frac = min(1, p.cpu / cpuCount)
+            return .init(title: p.name, valueText: StatFormat.percent(frac), fraction: frac / top, color: .systemBlue)
         }
-        set("gpu", s.gpu.map { StatFormat.percent($0) } ?? "–")
-        if let t = s.sensors?.cpu { set("temp", StatFormat.temperature(t, fahrenheit: o.fahrenheit)) }
-        if let fans = s.sensors?.fans, !fans.isEmpty { set("fans", fans.map { "\(Int($0.rpm)) rpm" }.joined(separator: " · ")) }
-        if s.loadAverage.count == 3 { set("load", s.loadAverage.map { String(format: "%.2f", $0) }.joined(separator: "  ")) }
-        if s.uptime > 0 { set("uptime", StatFormat.duration(s.uptime)) }
-        if s.processCount > 0 { set("procs", "\(s.processCount)") }
     }
 }
 
@@ -297,74 +401,85 @@ final class GPUPanel: StatsPanel {
 }
 
 final class MemoryPanel: StatsPanel {
+    override class var width: CGFloat { 392 }
     private var big: NSTextField!
-    private var graph: GraphView!
-    private var procs: [(NSTextField, NSTextField)] = []
-    private var volumeRows: [(NSTextField, NSTextField)] = []
+    private let bar = SegmentedBarView()
+    private let tiles = PowerTilesView()
+    private let diskRate = NSTextField(labelWithString: "")
+    private let volumes = VolumeBarsView()
+    private let procs = RankedBarsView()
 
     override init() {
         super.init()
         big = header(L("Memory") + " · " + L("Disk"))
-        graph = graph(colors: [.systemGreen])
-        row(L("Pressure"), key: "pressure")
-        row(L("App memory"), key: "app", color: .systemGreen)
-        row(L("Wired"), key: "wired", color: .systemOrange)
-        row(L("Compressed"), key: "compressed", color: .systemPurple)
-        row(L("Cached files"), key: "cached", color: .systemGray)
-        row(L("Free"), key: "free")
-        row(L("Swap used"), key: "swap")
-        section(L("Disk"))
-        volumeRows = dynamicRows(3, prefix: "v")
-        row(L("Read"), key: "read", color: .systemBlue)
-        row(L("Write"), key: "write", color: .systemRed)
+        addFixed(bar, height: 11)
+        addFixed(tiles, height: PowerTilesView.tileHeight)
+
+        let diskHeader = NSStackView()
+        diskHeader.orientation = .horizontal
+        diskHeader.alignment = .centerY
+        let dt = NSTextField(labelWithString: L("Disk").uppercased())
+        dt.font = .systemFont(ofSize: 10, weight: .semibold)
+        dt.textColor = .secondaryLabelColor
+        diskRate.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        diskRate.textColor = .secondaryLabelColor
+        diskHeader.addArrangedSubview(dt)
+        diskHeader.addArrangedSubview(NSView())
+        diskHeader.addArrangedSubview(diskRate)
+        diskHeader.translatesAutoresizingMaskIntoConstraints = false
+        stack.setCustomSpacing(10, after: tiles)
+        stack.addArrangedSubview(diskHeader)
+        diskHeader.widthAnchor.constraint(equalToConstant: Self.width - 28).isActive = true
+
+        addFixed(volumes, height: VolumeBarsView.pad * 2 + VolumeBarsView.rowHeight * 2 - 4)
         section(L("Processes"))
-        procs = dynamicRows(5, prefix: "p")
+        procs.maxRows = 4
+        addFixed(procs, height: RankedBarsView.rowHeight * 4)
         finishLayout()
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
+    private func addFixed(_ v: NSView, height: CGFloat) {
+        v.translatesAutoresizingMaskIntoConstraints = false
+        stack.addArrangedSubview(v)
+        v.widthAnchor.constraint(equalToConstant: Self.width - 28).isActive = true
+        v.heightAnchor.constraint(equalToConstant: height).isActive = true
+    }
+
     override func update(_ s: StatsSnapshot, _ o: StatsRenderer.Options) {
         if let m = s.memory {
-            let memPart = "\(StatFormat.bytes(m.used)) / \(StatFormat.bytes(m.total, decimals: 0))"
-            if let boot = StatsRenderer.bootVolume(s) {
-                big.stringValue = "\(memPart) · \(StatFormat.percent(boot.usedFraction))"
-            } else {
-                big.stringValue = memPart
-            }
-            set("app", StatFormat.bytes(m.app))
-            set("wired", StatFormat.bytes(m.wired))
-            set("compressed", StatFormat.bytes(m.compressed))
-            set("cached", StatFormat.bytes(m.cached))
-            set("free", StatFormat.bytes(m.free))
+            big.stringValue = "\(StatFormat.percent(m.usedFraction)) · \(StatFormat.bytes(m.used)) / \(StatFormat.bytes(m.total, decimals: 0))"
+            let total = max(Double(m.total), 1)
+            bar.segments = [
+                .init(fraction: Double(m.app) / total, color: .systemGreen),
+                .init(fraction: Double(m.wired) / total, color: .systemOrange),
+                .init(fraction: Double(m.compressed) / total, color: .systemPurple),
+                .init(fraction: Double(m.cached) / total, color: NSColor.secondaryLabelColor.withAlphaComponent(0.35)),
+            ]
         }
-        switch s.pressure {
-        case .normal: set("pressure", L("Normal"))
-        case .warning: set("pressure", L("Warning"))
-        case .critical: set("pressure", L("Critical"))
-        }
-        set("swap", "\(StatFormat.bytes(s.swap.used)) / \(StatFormat.bytes(s.swap.total))")
-        graph.series = [s.memoryHistory]
-        for (i, row) in volumeRows.enumerated() {
-            if i < s.volumes.count {
-                let v = s.volumes[i]
-                row.0.stringValue = v.name
-                row.1.stringValue = "\(StatFormat.percent(v.usedFraction)) · \(L("%@ free", StatFormat.bytes(v.free, decimals: 0)))"
-            } else {
-                row.0.stringValue = ""
-                row.1.stringValue = ""
+        let (pText, pColor): (String, NSColor) = {
+            switch s.pressure {
+            case .normal: return (L("Normal"), .systemGreen)
+            case .warning: return (L("Warning"), .systemOrange)
+            case .critical: return (L("Critical"), .systemRed)
             }
+        }()
+        tiles.tiles = [
+            .init(label: L("Pressure"), value: pText, valueColor: pColor),
+            .init(label: L("App memory"), value: s.memory.map { StatFormat.bytes($0.app) } ?? "–"),
+            .init(label: L("Compressed"), value: s.memory.map { StatFormat.bytes($0.compressed) } ?? "–"),
+            .init(label: L("Swap used"), value: StatFormat.bytes(s.swap.used)),
+        ]
+        diskRate.stringValue = "\(L("Read")) \(StatFormat.rate(s.diskRead, bits: false)) · \(L("Write")) \(StatFormat.rate(s.diskWrite, bits: false))"
+        volumes.rows = s.volumes.prefix(2).map { v in
+            .init(name: v.name,
+                  detail: "\(StatFormat.percent(v.usedFraction)) · \(L("%@ free", StatFormat.bytes(v.free, decimals: 0)))",
+                  fraction: v.usedFraction)
         }
-        set("read", StatFormat.rate(s.diskRead, bits: false))
-        set("write", StatFormat.rate(s.diskWrite, bits: false))
-        for (i, row) in procs.enumerated() {
-            if i < s.topMemory.count {
-                row.0.stringValue = s.topMemory[i].name
-                row.1.stringValue = StatFormat.bytes(s.topMemory[i].memory)
-            } else {
-                row.0.stringValue = ""
-                row.1.stringValue = ""
-            }
+        let topMem = max(Double(s.topMemory.first?.memory ?? 1), 1)
+        procs.items = s.topMemory.prefix(4).map { p in
+            .init(title: p.name, valueText: StatFormat.bytes(p.memory), fraction: Double(p.memory) / topMem, color: .systemGreen)
         }
     }
 }
@@ -422,28 +537,23 @@ final class DiskPanel: StatsPanel {
 }
 
 final class NetworkPanel: StatsPanel {
+    override class var width: CGFloat { 392 }
     private var big: NSTextField!
     private var graph: GraphView!
+    private let tiles = PowerTilesView()
     private var ifaceRows: [(NSTextField, NSTextField)] = []
     var publicIP: String? { didSet { set("public", publicIP ?? "–") } }
 
     override init() {
         super.init()
         big = header(L("Network"))
-        graph = graph(colors: [.systemBlue, .systemRed], fixedMax: nil)
-        row(L("Download"), key: "down", color: .systemBlue)
-        row(L("Upload"), key: "up", color: .systemRed)
-        row(L("Downloaded since launch"), key: "totalDown")
-        row(L("Uploaded since launch"), key: "totalUp")
-        section(L("Data used"))
-        row(L("Today"), key: "today")
-        row(L("This month"), key: "month")
-        section(L("Wi-Fi"))
-        row(L("Network"), key: "ssid")
-        row(L("Signal / noise"), key: "signal")
-        row(L("Channel · rate"), key: "channel")
+        graph = graph(colors: [.systemBlue, .systemGreen], fixedMax: nil)
+        tiles.translatesAutoresizingMaskIntoConstraints = false
+        stack.addArrangedSubview(tiles)
+        tiles.widthAnchor.constraint(equalToConstant: Self.width - 28).isActive = true
+        tiles.heightAnchor.constraint(equalToConstant: PowerTilesView.tileHeight).isActive = true
         section(L("Addresses"))
-        ifaceRows = dynamicRows(3, prefix: "i")
+        ifaceRows = dynamicRows(2, prefix: "i")
         row(L("Router"), key: "router")
         row("DNS", key: "dns")
         row(L("Public IP"), key: "public")
@@ -453,27 +563,19 @@ final class NetworkPanel: StatsPanel {
     required init?(coder: NSCoder) { fatalError() }
 
     override func update(_ s: StatsSnapshot, _ o: StatsRenderer.Options) {
-        big.stringValue = "↓ " + StatFormat.rate(s.netDown, bits: o.bits)
+        big.stringValue = "↓ \(StatFormat.rate(s.netDown, bits: o.bits)) · ↑ \(StatFormat.rate(s.netUp, bits: o.bits))"
         graph.series = [s.netDownHistory, s.netUpHistory]
-        set("down", StatFormat.rate(s.netDown, bits: o.bits))
-        set("up", StatFormat.rate(s.netUp, bits: o.bits))
-        set("totalDown", StatFormat.bytes(s.netSessionDown))
-        set("totalUp", StatFormat.bytes(s.netSessionUp))
-        if let u = s.usage {
-            set("today", "↓ \(StatFormat.bytes(u.dayRx))  ↑ \(StatFormat.bytes(u.dayTx))")
-            set("month", "↓ \(StatFormat.bytes(u.monthRx))  ↑ \(StatFormat.bytes(u.monthTx))")
-        }
+        let ifaceName = s.netDetails?.wifi != nil ? (s.netDetails?.wifi?.ssid ?? "Wi-Fi") : (s.interfaces.first?.name ?? "–")
+        let sigText = s.netDetails?.wifi.map { "\($0.rssi) dBm" } ?? "–"
+        let todayText = s.usage.map { StatFormat.bytes($0.dayRx + $0.dayTx) } ?? "–"
+        let monthText = s.usage.map { StatFormat.bytes($0.monthRx + $0.monthTx) } ?? "–"
+        tiles.tiles = [
+            .init(label: L("Wi-Fi"), value: ifaceName),
+            .init(label: L("Signal"), value: sigText),
+            .init(label: L("Today"), value: todayText),
+            .init(label: L("This month"), value: monthText),
+        ]
         if let d = s.netDetails {
-            if let w = d.wifi {
-                // macOS only reveals the network name to apps with Location access.
-                set("ssid", w.ssid ?? L("Connected"))
-                set("signal", "\(w.rssi) / \(w.noise) dBm")
-                set("channel", "\(w.channel.map(String.init) ?? "–") · \(Int(w.rateMbps)) Mbps")
-            } else {
-                set("ssid", L("Not connected"))
-                set("signal", "–")
-                set("channel", "–")
-            }
             set("router", d.router ?? "–")
             set("dns", d.dns.prefix(2).joined(separator: ", ").isEmpty ? "–" : d.dns.prefix(2).joined(separator: ", "))
         }

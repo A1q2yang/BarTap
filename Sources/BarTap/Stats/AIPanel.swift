@@ -65,65 +65,175 @@ final class AIPrices {
     }
 }
 
-/// The AI usage dropdown: ranges, agents, plan limits, top models and a 30-day graph.
+/// 2-column grid of per-agent quota cards with rings, threshold colors, and 5h/7d progress bars.
+final class AIQuotaCardsView: NSView {
+    struct Card: Equatable {
+        var name: String
+        var primaryPercent: Double?
+        var primaryLabel: String
+        var primaryDetail: String
+        var secondaryLine: String
+        var accent: NSColor
+    }
+    var cards: [Card] = [] { didSet { if cards != oldValue { needsDisplay = true } } }
+    static let cardHeight: CGFloat = 68
+    static let gap: CGFloat = 8
+
+    override var isFlipped: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let cols = 2
+        let w = (bounds.width - Self.gap) / CGFloat(cols)
+        for (i, c) in cards.prefix(4).enumerated() {
+            let r = NSRect(x: CGFloat(i % cols) * (w + Self.gap),
+                           y: CGFloat(i / cols) * (Self.cardHeight + Self.gap),
+                           width: w, height: Self.cardHeight)
+            let pct = c.primaryPercent
+            let color: NSColor = {
+                guard let pct else { return c.accent }
+                if pct >= 90 { return .systemRed }
+                if pct >= 80 { return .systemOrange }
+                return c.accent
+            }()
+            NSColor.labelColor.withAlphaComponent(0.05).setFill()
+            NSBezierPath(roundedRect: r, xRadius: 9, yRadius: 9).fill()
+            if let pct, pct >= 80 {
+                color.withAlphaComponent(0.35).setStroke()
+                let border = NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: 9, yRadius: 9)
+                border.lineWidth = 1
+                border.stroke()
+            }
+            // Ring + Agent name + big %
+            let ringCenter = NSPoint(x: r.minX + 16, y: r.minY + 17)
+            let ringR: CGFloat = 6.5
+            let track = NSBezierPath()
+            track.appendArc(withCenter: ringCenter, radius: ringR, startAngle: 0, endAngle: 360)
+            track.lineWidth = 2.1
+            color.withAlphaComponent(0.22).setStroke()
+            track.stroke()
+            if let pct, pct > 0.5 {
+                let arc = NSBezierPath()
+                arc.appendArc(withCenter: ringCenter, radius: ringR, startAngle: -90,
+                              endAngle: -90 + 360 * CGFloat(min(pct / 100, 0.999)), clockwise: false)
+                arc.lineWidth = 2.1
+                arc.lineCapStyle = .round
+                color.setStroke()
+                arc.stroke()
+            }
+            let nameAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11.5, weight: .semibold), .foregroundColor: NSColor.labelColor]
+            (c.name as NSString).draw(at: NSPoint(x: r.minX + 27, y: r.minY + 10), withAttributes: nameAttrs)
+
+            let pctStr = pct.map { "\(Int($0.rounded()))%" } ?? "–"
+            let pctAttrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .semibold),
+                .foregroundColor: (pct ?? 0) >= 80 ? color : NSColor.labelColor,
+            ]
+            let ps = (pctStr as NSString).size(withAttributes: pctAttrs)
+            (pctStr as NSString).draw(at: NSPoint(x: r.maxX - 9 - ps.width, y: r.minY + 9), withAttributes: pctAttrs)
+
+            // Primary window detail + bar
+            let subAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular), .foregroundColor: NSColor.secondaryLabelColor]
+            (c.primaryLabel as NSString).draw(at: NSPoint(x: r.minX + 9, y: r.minY + 29), withAttributes: subAttrs)
+            let ds = (c.primaryDetail as NSString).size(withAttributes: subAttrs)
+            (c.primaryDetail as NSString).draw(at: NSPoint(x: r.maxX - 9 - ds.width, y: r.minY + 29), withAttributes: subAttrs)
+
+            let barRect = NSRect(x: r.minX + 9, y: r.minY + 44, width: r.width - 18, height: 3.5)
+            NSColor.labelColor.withAlphaComponent(0.1).setFill()
+            NSBezierPath(roundedRect: barRect, xRadius: 1.75, yRadius: 1.75).fill()
+            if let pct, pct > 0.5 {
+                color.setFill()
+                let fw = max(3, barRect.width * CGFloat(min(max(pct / 100, 0), 1)))
+                NSBezierPath(roundedRect: NSRect(x: barRect.minX, y: barRect.minY, width: fw, height: barRect.height), xRadius: 1.75, yRadius: 1.75).fill()
+            }
+
+            // Secondary window or spend line
+            (c.secondaryLine as NSString).draw(in: NSRect(x: r.minX + 9, y: r.minY + 51, width: r.width - 18, height: 13), withAttributes: subAttrs)
+        }
+    }
+}
+
+/// The AI usage dropdown: 2x2 agent quota cards, 30-day sparkline, and ranked top models.
 final class AIPanel: StatsPanel {
+    override class var width: CGFloat { 392 }
     private let settings: Settings
     private let prices: AIPrices
+    private let agents: [AIAgent]
+    private var bigField: NSTextField!
+    private let rangeControl: NSSegmentedControl
+    private let quotaCards = AIQuotaCardsView()
     private let graph = GraphView()
-    private var bigField: NSTextField?
-    private var agentRows: [(AIAgent, NSTextField, NSTextField)] = []
-    private var planRows: [(NSTextField, NSTextField)] = []
-    private var planTitle: NSTextField?
-    private var modelRows: [(NSTextField, NSTextField)] = []
-    private let note = NSTextField(wrappingLabelWithString: "")
+    private let modelsView = RankedBarsView()
+    private var lastSnapshot: StatsSnapshot?
+    private var lastOptions = StatsRenderer.Options()
     /// The promo exporter pins this to the sample data's day.
     var clock: () -> Date = { Date() }
+
+    private static let quickRanges: [AIRange] = [.today, .week, .month]
 
     init(settings: Settings, prices: AIPrices, agents: [AIAgent]) {
         self.settings = settings
         self.prices = prices
+        self.agents = agents
+        self.rangeControl = NSSegmentedControl(labels: [L("Today"), L("This week"), L("This month")], trackingMode: .selectOne, target: nil, action: nil)
         super.init()
-        bigField = header(L("AI usage"))
+
+        // Header row: AI usage + range switcher + big cost
+        let h = NSStackView()
+        h.orientation = .horizontal
+        h.alignment = .centerY
+        let title = NSTextField(labelWithString: L("AI usage"))
+        title.font = .systemFont(ofSize: 13, weight: .semibold)
+        rangeControl.controlSize = .mini
+        rangeControl.selectedSegment = Self.quickRanges.firstIndex(of: settings.aiRange) ?? 0
+        rangeControl.target = self
+        rangeControl.action = #selector(rangeChanged)
+        let big = NSTextField(labelWithString: "–")
+        big.font = .monospacedDigitSystemFont(ofSize: 18, weight: .medium)
+        big.alignment = .right
+        bigField = big
+        h.addArrangedSubview(title)
+        h.addArrangedSubview(rangeControl)
+        h.addArrangedSubview(NSView())
+        h.addArrangedSubview(big)
+        h.translatesAutoresizingMaskIntoConstraints = false
+        stack.addArrangedSubview(h)
+        h.widthAnchor.constraint(equalToConstant: Self.width - 28).isActive = true
+
+        // 2x2 Agent Quota Cards
+        let rows = max(1, (min(agents.count, 4) + 1) / 2)
+        quotaCards.translatesAutoresizingMaskIntoConstraints = false
+        stack.addArrangedSubview(quotaCards)
+        quotaCards.widthAnchor.constraint(equalToConstant: Self.width - 28).isActive = true
+        quotaCards.heightAnchor.constraint(equalToConstant: CGFloat(rows) * AIQuotaCardsView.cardHeight + CGFloat(rows - 1) * AIQuotaCardsView.gap).isActive = true
+
+        // 30-day cost sparkline
         graph.colors = [.systemPurple]
         graph.fixedMax = nil
-        graph.minimumPeak = 1 // dollars
-        graph.caption = L("Last 90 days, cost at API prices")
+        graph.minimumPeak = 1
         graph.translatesAutoresizingMaskIntoConstraints = false
+        stack.addArrangedSubview(graph)
         graph.widthAnchor.constraint(equalToConstant: Self.width - 28).isActive = true
         graph.heightAnchor.constraint(equalToConstant: 48).isActive = true
-        stack.addArrangedSubview(graph)
 
-        section(L("Tokens · cost"))
-        for r in AIRange.allCases { row(Self.rangeName(r), key: "range.\(r.rawValue)") }
-
-        section(L("By agent"))
-        for a in agents {
-            let v = row(a.displayName, key: "agent.\(a.rawValue)")
-            let name = (v.superview as? NSStackView)?.arrangedSubviews.first as? NSTextField ?? NSTextField()
-            agentRows.append((a, name, v))
-        }
-
-        planTitle = section(L("Plan limits · used"))
-        planRows = dynamicRows(8, prefix: "plan")
-
+        // Top models ranked bars
         section(L("Top models this month"))
-        modelRows = dynamicRows(4, prefix: "model")
+        modelsView.maxRows = 4
+        modelsView.translatesAutoresizingMaskIntoConstraints = false
+        stack.addArrangedSubview(modelsView)
+        modelsView.widthAnchor.constraint(equalToConstant: Self.width - 28).isActive = true
+        modelsView.heightAnchor.constraint(equalToConstant: RankedBarsView.rowHeight * 4).isActive = true
 
-        section(L("Today in detail"))
-        row(L("Input"), key: "t.input")
-        row(L("Output (incl. reasoning)"), key: "t.output")
-        row(L("Cache writes"), key: "t.write")
-        row(L("Cache reads"), key: "t.read")
-
-        note.font = .systemFont(ofSize: 10)
-        note.textColor = .tertiaryLabelColor
-        note.preferredMaxLayoutWidth = Self.width - 28
-        stack.setCustomSpacing(10, after: stack.arrangedSubviews.last ?? note)
-        stack.addArrangedSubview(note)
         finishLayout()
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func rangeChanged() {
+        let i = rangeControl.selectedSegment
+        guard Self.quickRanges.indices.contains(i) else { return }
+        settings.aiRange = Self.quickRanges[i]
+        if let s = lastSnapshot { update(s, lastOptions) }
+    }
 
     static func rangeName(_ r: AIRange) -> String {
         switch r {
@@ -145,7 +255,6 @@ final class AIPanel: StatsPanel {
             + " · \(Int((fraction * 100).rounded()))%"
     }
 
-    /// Dates in the app's language, like the rest of the dropdown.
     private static var locale: Locale { Loc.isChinese ? Locale(identifier: "zh_CN") : Locale.current }
     private static var timeFormatter: DateFormatter {
         let f = DateFormatter()
@@ -154,86 +263,77 @@ final class AIPanel: StatsPanel {
         f.timeStyle = .short
         return f
     }
-    private static var dayFormatter: DateFormatter {
-        let f = DateFormatter()
-        f.locale = locale
-        f.setLocalizedDateFormatFromTemplate("MMMd")
-        return f
+
+    private func resetShort(_ d: Date?) -> String {
+        guard let d else { return "" }
+        let sec = Int(d.timeIntervalSince(clock()))
+        if sec > 0 && sec < 86_400 {
+            let h = sec / 3600, m = (sec % 3600) / 60
+            return h > 0 ? "\(h)h\(m)m" : "\(m)m"
+        }
+        return Self.timeFormatter.string(from: d)
     }
 
-    /// "resets 12:01", or "resets Nov 20 09:41" on another day (no "at": rows are narrow).
-    private func reset(_ d: Date?) -> String {
-        guard let d else { return "" }
-        let time = Self.timeFormatter.string(from: d)
-        let same = Calendar.current.isDate(d, inSameDayAs: clock())
-        return " · " + L("resets %@", same ? time : Self.dayFormatter.string(from: d) + " " + time)
+    private static func accent(for agent: AIAgent) -> NSColor {
+        switch agent {
+        case .claudeCode: return .systemPurple
+        case .codex: return .systemTeal
+        case .antigravity: return .systemBlue
+        case .geminiCLI: return .systemIndigo
+        default: return .systemBlue
+        }
     }
 
     override func update(_ s: StatsSnapshot, _ o: StatsRenderer.Options) {
+        lastSnapshot = s
+        lastOptions = o
         guard let detail = s.aiDetail else { return }
         let cal = Calendar.current, now = clock()
         let chosen = settings.aiAgents
-        let agents = Set(AIAgent.allCases.filter { detail.detected.contains($0) && (chosen.isEmpty || chosen.contains($0)) })
+        let activeAgents = AIAgent.allCases.filter { detail.detected.contains($0) && (chosen.isEmpty || chosen.contains($0)) }
+        let agentSet = Set(activeAgents)
         let price: (String) -> ModelPrice? = { [prices] in prices.price($0) }
-        func text(_ t: AIUsageBook.Total) -> String {
-            t.tokens.total == 0 ? "–" : "\(AIFormat.tokens(t.tokens.total)) · \(AIFormat.cost(t.cost))\(t.unpricedTokens > 0 ? "+" : "")"
-        }
         let range = settings.aiRange
         func from(_ r: AIRange) -> String { AIUsageBook.dayKey(r.start(containing: now, calendar: cal), calendar: cal) }
 
-        let main = detail.book.total(from: from(range), agents: agents, prices: price)
-        bigField?.stringValue = AIFormat.cost(main.cost)
-        for r in AIRange.allCases { set("range.\(r.rawValue)", text(detail.book.total(from: from(r), agents: agents, prices: price))) }
-        graph.series = [detail.book.daily(last: 90, now: now, calendar: cal, agents: agents, prices: price).map(\.cost)]
+        let main = detail.book.total(from: from(range), agents: agentSet, prices: price)
+        bigField.stringValue = AIFormat.cost(main.cost)
+        graph.series = [detail.book.daily(last: 30, now: now, calendar: cal, agents: agentSet, prices: price).map(\.cost)]
 
-        for (a, name, value) in agentRows {
-            let t = detail.book.total(from: from(range), agents: [a], prices: price)
-            name.stringValue = a.displayName + (agents.contains(a) ? "" : " " + L("(not counted)"))
-            value.stringValue = text(t)
-        }
         let left = settings.aiPlanLeft
-        planTitle?.stringValue = (left ? L("Plan limits · left") : L("Plan limits · used")).uppercased()
-        var plans: [(String, String)] = []
-        for a in AIAgent.allCases {
-            guard let p = detail.plans[a] else { continue }
-            for w in p.current(now: now).sorted(by: { $0.minutes < $1.minutes }) {
-                let label = "\(a.planName) \(w.scope.map { $0 + " " } ?? "")\(w.shortName)"
-                plans.append((label, "\(Int(w.percent(left: left).rounded()))%" + reset(w.resetsAt)))
+        quotaCards.cards = activeAgents.prefix(4).map { a in
+            let plan = detail.plans[a]
+            let windows = plan?.current(now: now).sorted(by: { $0.minutes < $1.minutes }) ?? []
+            let first = windows.first
+            let second = windows.dropFirst().first
+            let t = detail.book.total(from: from(range), agents: [a], prices: price)
+            let pLabel = first.map { ($0.scope.map { $0 + " " } ?? "") + $0.shortName } ?? "–"
+            let pDetail = first.map { w in
+                let r = resetShort(w.resetsAt)
+                return r.isEmpty ? "\(Int(w.percent(left: left).rounded()))%" : "\(Int(w.percent(left: left).rounded()))% · \(r)"
+            } ?? (t.tokens.total > 0 ? AIFormat.tokens(t.tokens.total) : "–")
+            let secLine: String
+            if let second {
+                secLine = "\((second.scope.map { $0 + " " } ?? ""))\(second.shortName)  \(Int(second.percent(left: left).rounded()))%"
+            } else if t.tokens.total > 0 {
+                secLine = "\(AIFormat.tokens(t.tokens.total)) · \(AIFormat.cost(t.cost))"
+            } else {
+                secLine = ""
             }
-            if let s = p.spend {
-                plans.append(("\(a.planName) " + L("usage credits"), Self.creditsText(s, left: left)))
-            } else if let c = p.credits {
-                plans.append(("\(a.planName) " + L("credits"), String(format: "%.2f", c)))
-            }
-        }
-        for (i, (name, value)) in planRows.enumerated() {
-            name.stringValue = i < plans.count ? plans[i].0 : (i == 0 ? L("No plan limits reported yet") : "")
-            value.stringValue = i < plans.count ? plans[i].1 : ""
+            return AIQuotaCardsView.Card(name: a.planName,
+                                         primaryPercent: first?.percent(left: left),
+                                         primaryLabel: pLabel,
+                                         primaryDetail: pDetail,
+                                         secondaryLine: secLine,
+                                         accent: Self.accent(for: a))
         }
 
-        let models = detail.book.models(from: from(.month), agents: agents, prices: price)
-        for (i, (name, value)) in modelRows.enumerated() {
-            name.stringValue = i < models.count ? models[i].model : ""
-            value.stringValue = i < models.count ? text(models[i].total) : ""
+        let models = detail.book.models(from: from(.month), agents: agentSet, prices: price)
+        let topCost = max(models.first?.total.cost ?? 0.01, 0.01)
+        let palette: [NSColor] = [.systemPurple, .systemBlue, .systemTeal, .systemIndigo]
+        modelsView.items = models.prefix(4).enumerated().map { i, m in
+            .init(title: m.model, valueText: AIFormat.cost(m.total.cost),
+                  fraction: m.total.cost / topCost, color: palette[i % palette.count])
         }
-
-        let today = detail.book.total(from: from(.today), agents: agents, prices: price).tokens
-        set("t.input", AIFormat.tokens(today.input))
-        set("t.output", AIFormat.tokens(today.output))
-        set("t.write", AIFormat.tokens(today.cacheWrite + today.cacheWrite1h))
-        set("t.read", AIFormat.tokens(today.cacheRead))
-
-        var lines = [L("Costs are what these tokens would cost at API prices (%@), not what a subscription bills.", prices.fetched.isEmpty ? "–" : prices.fetched)]
-        if let claude = detail.plans[.claudeCode] {
-            // Claude Code refreshes these now and then; say how old they are once it matters.
-            let hours = Int(now.timeIntervalSince(claude.updated) / 3600)
-            let when = Calendar.current.isDate(claude.updated, inSameDayAs: now)
-                ? Self.timeFormatter.string(from: claude.updated) : Self.dayFormatter.string(from: claude.updated) + " " + Self.timeFormatter.string(from: claude.updated)
-            lines.append(hours >= 1 ? L("Claude limits as of %@, %d h ago (from Claude Code).", when, hours)
-                                    : L("Claude limits as of %@ (from Claude Code).", when))
-        }
-        if let p = detail.progress { lines.append(L("Reading history… %d%%", Int(p * 100))) }
-        if main.unpricedTokens > 0 { lines.append(L("+ means some models have no known price.")) }
-        if note.stringValue != lines.joined(separator: "\n") { note.stringValue = lines.joined(separator: "\n") }
     }
 }

@@ -76,6 +76,7 @@ final class StatusBarController: NSObject {
     /// Creation order matters when no positions are stored: each new item lands at the far left,
     /// so toggle → hidden → always yields `‖ │ (toggle)` with nothing hidden yet.
     func createItems(alwaysHidden: Bool) {
+        guard !Self.isUnifiedMenuBarOS else { appliedLevel = .revealedAll; return }
         guard toggleItem == nil else { return }
         let toggle = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         toggle.autosaveName = Name.toggle
@@ -83,15 +84,13 @@ final class StatusBarController: NSObject {
         configureButton(toggle, identifier: "bartap.toggle", label: L("BarTap: show or hide menu bar icons"))
         toggleItem = toggle
 
-        if !Self.isUnifiedMenuBarOS {
-            let hidden = NSStatusBar.system.statusItem(withLength: Self.dividerLength)
-            hidden.autosaveName = Name.hidden
-            hidden.behavior = []
-            configureButton(hidden, identifier: "bartap.hidden", label: L("BarTap divider: icons to the left are hidden"))
-            hiddenItem = hidden
+        let hidden = NSStatusBar.system.statusItem(withLength: Self.dividerLength)
+        hidden.autosaveName = Name.hidden
+        hidden.behavior = []
+        configureButton(hidden, identifier: "bartap.hidden", label: L("BarTap divider: icons to the left are hidden"))
+        hiddenItem = hidden
 
-            if alwaysHidden { createAlwaysItem() }
-        }
+        if alwaysHidden { createAlwaysItem() }
         appliedLevel = nil
     }
 
